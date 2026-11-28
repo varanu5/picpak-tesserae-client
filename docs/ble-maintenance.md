@@ -114,7 +114,16 @@ acknowledgement. Firmware serializes writes and following diagnostic readbacks.
 Companion shows the setting only for PicPak when diagnostics includes a known
 speed, retains the confirmed value while saving, and reads back after timeout.
 Stage accepts omitted or empty `server_url`/`pairing_code` for compatibility;
-nonempty values are rejected. Changing servers remains in AP setup.
+nonempty values are rejected. Use AP setup for a custom server.
+
+For Tesserae Cloud pairing, device info advertises `cloud_pairing_url`. Once
+authenticated, Companion can send `stage_cloud` with a one-time `cloud_code`
+and optional `ssid` and `password`. Omit Wi-Fi fields to use the display's
+saved network. After `staged` and `apply`, firmware tests Wi-Fi and registers
+directly with its built-in HTTPS Cloud origin. `cloud_registered` means the
+Cloud profile and Wi-Fi settings were saved and the display will restart.
+`cloud_failed` reports a failed test, registration or save. The AP setup option
+with an eight-digit Cloud code is still available.
 
 ## Building and checking
 

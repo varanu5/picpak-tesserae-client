@@ -7,11 +7,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "power.h"
 #include "lowbatt.h"
 #include "defaults.h"
 #include "config_store.h"
+#include "rest_handler.h"
+#include "wifi_manager.h"
 #include "framebuf.h"
 #include "epd_driver.h"
 #include "maintenance_screen.h"
@@ -93,6 +96,8 @@ typedef struct {
 typedef struct {
     char ssid[33];
     char password[65];
+    char cloud_code[33];
+    bool use_stored_wifi;
     uint32_t generation;
     bool ready;
 } staged_config_t;
@@ -169,11 +174,12 @@ static bool prepare_connection(void)
                      "{\"protocol\":%u,\"id\":\"%s\",\"sid\":\"%s\","
                      "\"connection_nonce\":\"%s\",\"hardware\":%u,"
                      "\"model\":\"%s\",\"firmware\":\"%s\","
-                     "\"mode\":\"%s\"}",
+                     "\"mode\":\"%s\"%s}",
                      (unsigned)BLE_SETUP_PROTOCOL_MAJOR, device_id, sid_hex,
                      nonce_hex, (unsigned)TESSERAE_BLE_HARDWARE_CODE,
                      TESSERAE_DEVICE_MODEL, FW_VERSION,
-                     s_photo_session ? "photo" : "maintenance");
+                     s_photo_session ? "photo" : "maintenance",
+                     s_photo_session ? "" : ",\"cloud_pairing_url\":\"" TESSERAE_BLE_CLOUD_URL "\"");
     if (n <= 0 || (size_t)n >= sizeof s_info) return false;
 
     s_out_message_id = 0;
@@ -463,10 +469,84 @@ static void stage_config(auth_mode_t auth, const cJSON *root)
     send_simple(auth, "staged", NULL);
 }
 
+static void stage_cloud(auth_mode_t auth, const cJSON *root)
+{
+    staged_config_t next = { .generation = s_command_generation };
+    if (!copy_json_string(root, "cloud_code", next.cloud_code, sizeof next.cloud_code, true) ||
+        strlen(next.cloud_code) != 32 ||
+        strspn(next.cloud_code, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_") != 32 ||
+        !copy_json_string(root, "ssid", next.ssid, sizeof next.ssid, false) ||
+        !copy_json_string(root, "password", next.password, sizeof next.password, false) ||
+        (!next.ssid[0] && next.password[0])) {
+        memset(&s_staged, 0, sizeof s_staged);
+        send_simple(auth, "cloud_failed", "Choose a Wi-Fi network and try again");
+        return;
+    }
+    next.use_stored_wifi = !next.ssid[0];
+    if (next.use_stored_wifi &&
+        !config_get_wifi(next.ssid, sizeof next.ssid, next.password, sizeof next.password)) {
+        memset(&s_staged, 0, sizeof s_staged);
+        send_simple(auth, "cloud_failed", "Choose a Wi-Fi network and try again");
+        return;
+    }
+    next.ready = true;
+    s_staged = next;
+    send_simple(auth, "staged", NULL);
+}
+
+static void apply_cloud(auth_mode_t auth)
+{
+    staged_config_t config = s_staged;
+    memset(&s_staged, 0, sizeof s_staged);
+    send_simple(auth, "testing_wifi", NULL);
+    esp_err_t err = ble_wifi_connect(config.ssid, config.password, command_cancelled);
+    if (command_cancelled()) return;
+    if (err != ESP_OK) {
+        send_simple(auth, "cloud_failed", "Could not connect to that Wi-Fi network");
+        return;
+    }
+    send_simple(auth, "testing_cloud", NULL);
+    if (command_cancelled()) return;
+    if (time(NULL) < CLOCK_SANE_EPOCH && wifi_sync_ntp() != ESP_OK) {
+        ble_wifi_stop();
+        send_simple(auth, "cloud_failed", "Could not set the display clock for a secure Cloud connection");
+        return;
+    }
+    if (command_cancelled()) return;
+    char id[64], token[80] = {0};
+    uint32_t sleep_s;
+    int status = rest_register_cloud(config.cloud_code, id, token, &sleep_s);
+    memset(config.cloud_code, 0, sizeof config.cloud_code);
+    if (status != 200) {
+        ble_wifi_stop();
+        send_simple(auth, "cloud_failed", status == 402 ? "Cloud refused this display under the current plan" :
+                    status == 409 ? "Display is already registered in this workspace" :
+                    status == 403 ? "Cloud authorization expired or was refused. Try again" :
+                    "Could not confirm registration with Tesserae Cloud");
+        return;
+    }
+    /* Save the registration even if the phone disconnects while Cloud is responding. */
+    err = config_save_cloud_pairing(id, token, sleep_s);
+    memset(token, 0, sizeof token);
+    if (err == ESP_OK && !config.use_stored_wifi) err = config_save_wifi(config.ssid, config.password);
+    memset(config.password, 0, sizeof config.password);
+    if (err != ESP_OK) {
+        send_simple(auth, "cloud_failed", "Cloud registered the display, but the display could not save all settings");
+        return;
+    }
+    send_simple(auth, "cloud_registered", NULL);
+    vTaskDelay(pdMS_TO_TICKS(250));
+    finish(BLE_SETUP_RESULT_CONFIGURED);
+}
+
 static void apply_config(auth_mode_t auth)
 {
     if (!s_staged.ready || s_staged.generation != s_command_generation) {
         send_simple(auth, "error", "Stage Wi-Fi first");
+        return;
+    }
+    if (s_staged.cloud_code[0]) {
+        apply_cloud(auth);
         return;
     }
     send_simple(auth, "testing_wifi", NULL);
@@ -672,6 +752,7 @@ static void process_command(const command_t *command)
     if (s_photo_session) photo_command(command->auth, op->valuestring, root);
     else if (strcmp(op->valuestring, "set_screen_mode") == 0) set_screen_mode(command->auth, root);
     else if (strcmp(op->valuestring, "scan") == 0) run_scan(command->auth);
+    else if (strcmp(op->valuestring, "stage_cloud") == 0) stage_cloud(command->auth, root);
     else if (strcmp(op->valuestring, "stage") == 0) stage_config(command->auth, root);
     else if (strcmp(op->valuestring, "apply") == 0) apply_config(command->auth);
     else if (strcmp(op->valuestring, "diagnostics") == 0) send_diagnostics(command->auth);

@@ -7,6 +7,9 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+/* Register on the fixed Cloud origin. The caller commits the returned configuration. */
+int rest_register_cloud(const char *code, char id[64], char token[80], uint32_t *sleep_s);
+
 // Run one REST wake cycle (WiFi must already be up): ensure token
 // (discover/register) -> GET /frame (ETag/304/204) -> download + validate a new
 // frame -> POST /status. Network I/O only — a new frame is buffered, not

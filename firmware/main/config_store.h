@@ -104,6 +104,11 @@ bool config_lowbatt_screen_pending(void);
 esp_err_t config_set_lowbatt_screen(bool pending);
 
 #define SETUP_CLOUD_URL "https://cloud.tesserae.ink"
+#ifndef TESSERAE_BLE_CLOUD_URL
+#define TESSERAE_BLE_CLOUD_URL SETUP_CLOUD_URL
+#endif
+
+esp_err_t config_save_cloud_pairing(const char *id, const char *token, uint32_t sleep_s);
 typedef enum { CONFIG_PROFILE_MQTT=0, CONFIG_PROFILE_LOCAL=1,
                CONFIG_PROFILE_RELAY=2, CONFIG_PROFILE_CLOUD=3 } config_profile_t;
 typedef struct {

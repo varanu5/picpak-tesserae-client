@@ -44,6 +44,7 @@ typedef struct {
     bool     headers_seen;
     bool     redirected;
     bool     redirect_allowed;
+    bool     no_redirect;
     char     etag[80];
     int      retry_after;   // Retry-After response header (seconds), 0 if absent
     uint32_t server_date;   // Date response header as unix epoch, 0 if unparsed
@@ -117,7 +118,7 @@ static esp_err_t http_ev(esp_http_client_event_t *e) {
             r->redirect_allowed = http_redirect_allowed(s_http_origin, e->header_value);
     } else if (e->event_id == HTTP_EVENT_REDIRECT) {
         r->redirected = true;
-        if (!r->binary && !r->log_upload && r->redirect_allowed) {
+        if (!r->no_redirect && !r->binary && !r->log_upload && r->redirect_allowed) {
             r->redirect_allowed = false;
             r->len = 0;
             r->overflow = false;
@@ -274,6 +275,46 @@ static void apply_config_sleep(cJSON *config) {
     }
 }
 
+static int pair_request(const char *server, const uint8_t mac[6], const char *id,
+                        const char *code, resp_t *response) {
+    char body[224], url[256];
+    snprintf(body, sizeof body,
+        "{\"device_id\":\"%s\",\"mac\":\"%02x:%02x:%02x:%02x:%02x:%02x\","
+        "\"kind\":\"%s\",\"panel_w\":%d,\"panel_h\":%d,\"fw_version\":\"%s\"}",
+        id, mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], DEVICE_KIND, EPD_W, EPD_H, FW_VERSION);
+    snprintf(url, sizeof url, "%s/api/v1/device/%s", server, code ? "register" : "discover");
+    return http_do(HTTP_METHOD_POST, url, NULL, code, NULL, body, response);
+}
+
+int rest_register_cloud(const char *code, char id[64], char token[80], uint32_t *sleep_s) {
+    uint8_t mac[6];
+    if (esp_read_mac(mac, ESP_MAC_WIFI_STA) != ESP_OK) return -1;
+    char requested_id[24];
+    snprintf(requested_id, sizeof requested_id, "picpak-%02x%02x%02x", mac[3], mac[4], mac[5]);
+    static char body[REST_RESP_MAX];
+    resp_t response = { .body = body, .cap = sizeof body, .no_redirect = true };
+    int status = pair_request(TESSERAE_BLE_CLOUD_URL, mac, requested_id, code, &response);
+    http_end();
+    bool success = status == 200 || status == 201;
+    cJSON *json = success && !response.overflow ? cJSON_ParseWithOpts(body, NULL, true) : NULL;
+    memset(body, 0, sizeof body);
+    const cJSON *returned_id = cJSON_GetObjectItemCaseSensitive(json, "device_id");
+    const cJSON *returned_token = cJSON_GetObjectItemCaseSensitive(json, "device_token");
+    const cJSON *config = cJSON_GetObjectItemCaseSensitive(json, "config");
+    const cJSON *sleep = cJSON_GetObjectItemCaseSensitive(config, "sleep_interval_s");
+    bool valid = cJSON_IsString(returned_id) && returned_id->valuestring[0] &&
+        strlen(returned_id->valuestring) < 64 && cJSON_IsString(returned_token) &&
+        returned_token->valuestring[0] && strlen(returned_token->valuestring) < 80;
+    if (valid) {
+        strlcpy(id, returned_id->valuestring, 64);
+        strlcpy(token, returned_token->valuestring, 80);
+        *sleep_s = cJSON_IsNumber(sleep) && sleep->valueint >= SLEEP_INTERVAL_MIN_S &&
+            sleep->valueint <= SLEEP_INTERVAL_MAX_S ? sleep->valueint : 0;
+    }
+    cJSON_Delete(json);
+    return valid ? 200 : success ? -1 : status;
+}
+
 // Get a device token + id. Returns 0 when paired; otherwise the number of
 // seconds to sleep before retrying (device not yet claimed / error).
 //
@@ -308,21 +349,10 @@ static int ensure_paired(const char *server) {
     config_get_pairing_code(pair, sizeof(pair));
     bool use_register = pair[0] != '\0';
 
-    char body[224];
-    snprintf(body, sizeof(body),
-        "{\"device_id\":\"%s\",\"mac\":\"%02x:%02x:%02x:%02x:%02x:%02x\","
-        "\"kind\":\"%s\",\"panel_w\":%d,\"panel_h\":%d,\"fw_version\":\"%s\"}",
-        dev_id, mac[0], mac[1], mac[2], mac[3], mac[4], mac[5],
-        DEVICE_KIND, EPD_W, EPD_H, FW_VERSION);
-
-    char url[256];
-    snprintf(url, sizeof(url), "%s/api/v1/device/%s", server,
-             use_register ? "register" : "discover");
     static char rbuf[REST_RESP_MAX];
     rbuf[0] = '\0';
     resp_t r = { .body = rbuf, .cap = sizeof(rbuf) };
-    int st = http_do(HTTP_METHOD_POST, url, NULL,
-                     use_register ? pair : NULL, NULL, body, &r);
+    int st = pair_request(server, mac, dev_id, use_register ? pair : NULL, &r);
 
     // Pairing-code error paths (register only; discover never sees these codes).
     if (use_register && st == 403) {
