@@ -237,6 +237,7 @@ esp_err_t wifi_sync_ntp(void) {
     esp_sntp_config_t c = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
     if (esp_netif_sntp_init(&c) != ESP_OK) return ESP_FAIL;
     esp_err_t err = esp_netif_sntp_sync_wait(pdMS_TO_TICKS(8000));
+    esp_netif_sntp_deinit();
     if (err != ESP_OK) ESP_LOGW(TAG, "NTP sync timeout");
     else ESP_LOGI(TAG, "NTP synced");
     return err;
