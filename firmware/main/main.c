@@ -340,10 +340,10 @@ void app_main(void) {
     if (setup_should_reopen(just_provisioned, wifi_ok, transport_ok)) {
         const char *note;
         if (!wifi_ok && wifi_fail_looks_like_bad_password()) {
-            note = "Couldn&rsquo;t join the WiFi network &mdash; the password "
+            note = "Couldn't join the WiFi network - the password "
                    "looks wrong. Please re-enter it.";
         } else if (!wifi_ok && wifi_fail_looks_like_no_ap()) {
-            note = "Couldn&rsquo;t find the WiFi network &mdash; check the "
+            note = "Couldn't find the WiFi network - check the "
                    "network name. If the network has no password, leave the "
                    "password field blank.";
         } else if (!wifi_ok) {

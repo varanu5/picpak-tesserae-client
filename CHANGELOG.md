@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.9.16
+
+- Pair PicPak with Tesserae Cloud from a compatible Tesserae Companion app over
+  Bluetooth maintenance using a one-time code. Reuse the saved Wi-Fi network or
+  choose a new one. PicPak tests Wi-Fi, registers over HTTPS, and restarts after
+  saving and activating the Cloud profile. [PR #11](https://github.com/varanu5/picpak-tesserae-client/pull/11)
+- Reduce TLS memory use during Cloud registration while Bluetooth and Wi-Fi are
+  active.
+
+Thanks to @charmmmz for contributing Bluetooth pairing with Tesserae Cloud.
+
 ## 0.9.15
 
 - Independent Local REST, Cloud, Relay and MQTT connection settings and schedules; blank codes retain matching pairings.
