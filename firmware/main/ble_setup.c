@@ -97,6 +97,8 @@ typedef struct {
     char ssid[33];
     char password[65];
     char cloud_code[33];
+    char local_server[160];
+    char local_code[7];
     bool use_stored_wifi;
     uint32_t generation;
     bool ready;
@@ -179,7 +181,8 @@ static bool prepare_connection(void)
                      nonce_hex, (unsigned)TESSERAE_BLE_HARDWARE_CODE,
                      TESSERAE_DEVICE_MODEL, FW_VERSION,
                      s_photo_session ? "photo" : "maintenance",
-                     s_photo_session ? "" : ",\"cloud_pairing_url\":\"" TESSERAE_BLE_CLOUD_URL "\"");
+                     s_photo_session ? "" : ",\"cloud_pairing_url\":\"" TESSERAE_BLE_CLOUD_URL "\","
+                                            "\"local_pairing\":true");
     if (n <= 0 || (size_t)n >= sizeof s_info) return false;
 
     s_out_message_id = 0;
@@ -526,7 +529,7 @@ static void apply_cloud(auth_mode_t auth)
         return;
     }
     /* Save the registration even if the phone disconnects while Cloud is responding. */
-    err = config_save_cloud_pairing(id, token, sleep_s);
+    err = config_save_rest_pairing(CONFIG_PROFILE_CLOUD, TESSERAE_BLE_CLOUD_URL, id, token, sleep_s);
     memset(token, 0, sizeof token);
     if (err == ESP_OK && !config.use_stored_wifi) err = config_save_wifi(config.ssid, config.password);
     memset(config.password, 0, sizeof config.password);
@@ -539,6 +542,79 @@ static void apply_cloud(auth_mode_t auth)
     finish(BLE_SETUP_RESULT_CONFIGURED);
 }
 
+static void stage_local(auth_mode_t auth, const cJSON *root)
+{
+    memset(&s_staged, 0, sizeof s_staged);
+    if (config_screen_is_bluetooth()) {
+        send_simple(auth, "server_failed", "Switch the display to Automatic before changing servers");
+        return;
+    }
+    staged_config_t next = { .generation = s_command_generation };
+    if (!copy_json_string(root, "server_url", next.local_server, sizeof next.local_server, true) ||
+        !next.local_server[0] ||
+        !copy_json_string(root, "pairing_code", next.local_code, sizeof next.local_code, true) ||
+        strlen(next.local_code) != 6 || strspn(next.local_code, "0123456789") != 6) {
+        send_simple(auth, "server_failed", "Enter a server URL and six-digit device pairing code");
+        return;
+    }
+    if (!config_get_wifi(next.ssid, sizeof next.ssid, next.password, sizeof next.password)) {
+        send_simple(auth, "wifi_failed", "Save a Wi-Fi network in Maintenance before changing server");
+        return;
+    }
+    next.ready = true;
+    s_staged = next;
+    send_simple(auth, "staged", NULL);
+}
+
+static void apply_local(auth_mode_t auth)
+{
+    staged_config_t config = s_staged;
+    memset(&s_staged, 0, sizeof s_staged);
+    send_simple(auth, "testing_wifi", NULL);
+    esp_err_t err = ble_wifi_connect(config.ssid, config.password, command_cancelled);
+    if (command_cancelled()) return;
+    if (err != ESP_OK) {
+        send_simple(auth, "wifi_failed", "Could not connect to the saved Wi-Fi network");
+        return;
+    }
+
+    send_simple(auth, "testing_server", NULL);
+    if (!strncmp(config.local_server, "https://", 8) &&
+        time(NULL) < CLOCK_SANE_EPOCH && wifi_sync_ntp() != ESP_OK) {
+        ble_wifi_stop();
+        send_simple(auth, "server_failed", "Could not set the display clock for HTTPS");
+        return;
+    }
+    if (command_cancelled()) {
+        ble_wifi_stop();
+        return;
+    }
+    char id[64], token[80] = {0};
+    uint32_t sleep_s;
+    int status = rest_register_local(config.local_server, config.local_code, id, token, &sleep_s);
+    memset(config.local_code, 0, sizeof config.local_code);
+    memset(config.password, 0, sizeof config.password);
+    if (status != 200) {
+        ble_wifi_stop();
+        send_simple(auth, "server_failed", status == 403 ?
+                    "The server refused the pairing code. Get a new code and try again." :
+                    "Could not confirm registration with the self-hosted server");
+        return;
+    }
+
+    // The code may already be consumed if the phone disconnects during registration.
+    err = config_save_rest_pairing(CONFIG_PROFILE_LOCAL, config.local_server, id, token, sleep_s);
+    memset(token, 0, sizeof token);
+    if (err != ESP_OK) {
+        ble_wifi_stop();
+        send_simple(auth, "server_failed", "The display could not save the new server");
+        return;
+    }
+    send_simple(auth, "local_registered", NULL);
+    vTaskDelay(pdMS_TO_TICKS(250));
+    finish(BLE_SETUP_RESULT_CONFIGURED);
+}
+
 static void apply_config(auth_mode_t auth)
 {
     if (!s_staged.ready || s_staged.generation != s_command_generation) {
@@ -547,6 +623,10 @@ static void apply_config(auth_mode_t auth)
     }
     if (s_staged.cloud_code[0]) {
         apply_cloud(auth);
+        return;
+    }
+    if (s_staged.local_server[0]) {
+        apply_local(auth);
         return;
     }
     send_simple(auth, "testing_wifi", NULL);
@@ -753,6 +833,7 @@ static void process_command(const command_t *command)
     else if (strcmp(op->valuestring, "set_screen_mode") == 0) set_screen_mode(command->auth, root);
     else if (strcmp(op->valuestring, "scan") == 0) run_scan(command->auth);
     else if (strcmp(op->valuestring, "stage_cloud") == 0) stage_cloud(command->auth, root);
+    else if (strcmp(op->valuestring, "stage_local") == 0) stage_local(command->auth, root);
     else if (strcmp(op->valuestring, "stage") == 0) stage_config(command->auth, root);
     else if (strcmp(op->valuestring, "apply") == 0) apply_config(command->auth);
     else if (strcmp(op->valuestring, "diagnostics") == 0) send_diagnostics(command->auth);

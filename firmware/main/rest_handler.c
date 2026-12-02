@@ -11,6 +11,7 @@
 #include "board.h"
 #include "wake_align.h"
 #include "http_redirect.h"
+#include "provision_form.h"
 
 #include <string.h>
 #include <strings.h>   // strcasecmp
@@ -286,14 +287,15 @@ static int pair_request(const char *server, const uint8_t mac[6], const char *id
     return http_do(HTTP_METHOD_POST, url, NULL, code, NULL, body, response);
 }
 
-int rest_register_cloud(const char *code, char id[64], char token[80], uint32_t *sleep_s) {
+static int register_server(const char *server, const char *code, const char *existing_id,
+                           char id[64], char token[80], uint32_t *sleep_s) {
     uint8_t mac[6];
     if (esp_read_mac(mac, ESP_MAC_WIFI_STA) != ESP_OK) return -1;
     char requested_id[24];
     snprintf(requested_id, sizeof requested_id, "picpak-%02x%02x%02x", mac[3], mac[4], mac[5]);
     static char body[REST_RESP_MAX];
     resp_t response = { .body = body, .cap = sizeof body, .no_redirect = true };
-    int status = pair_request(TESSERAE_BLE_CLOUD_URL, mac, requested_id, code, &response);
+    int status = pair_request(server, mac, existing_id ? existing_id : requested_id, code, &response);
     http_end();
     bool success = status == 200 || status == 201;
     cJSON *json = success && !response.overflow ? cJSON_ParseWithOpts(body, NULL, true) : NULL;
@@ -302,7 +304,8 @@ int rest_register_cloud(const char *code, char id[64], char token[80], uint32_t 
     const cJSON *returned_token = cJSON_GetObjectItemCaseSensitive(json, "device_token");
     const cJSON *config = cJSON_GetObjectItemCaseSensitive(json, "config");
     const cJSON *sleep = cJSON_GetObjectItemCaseSensitive(config, "sleep_interval_s");
-    bool valid = cJSON_IsString(returned_id) && returned_id->valuestring[0] &&
+    bool valid = !cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(json, "registered"))
+        && cJSON_IsString(returned_id) && returned_id->valuestring[0] &&
         strlen(returned_id->valuestring) < 64 && cJSON_IsString(returned_token) &&
         returned_token->valuestring[0] && strlen(returned_token->valuestring) < 80;
     if (valid) {
@@ -313,6 +316,23 @@ int rest_register_cloud(const char *code, char id[64], char token[80], uint32_t 
     }
     cJSON_Delete(json);
     return valid ? 200 : success ? -1 : status;
+}
+
+int rest_register_cloud(const char *code, char id[64], char token[80], uint32_t *sleep_s) {
+    return register_server(TESSERAE_BLE_CLOUD_URL, code, NULL, id, token, sleep_s);
+}
+
+int rest_register_local(const char *server, const char *code, char id[64],
+                        char token[80], uint32_t *sleep_s) {
+    char origin[160];
+    if (!http_origin(server, origin, sizeof origin) ||
+        strpbrk(server, "?#\\ \t\r\n") || strcmp(origin, TESSERAE_BLE_CLOUD_URL) == 0)
+        return -1;
+    config_profile_view_t current;
+    config_get_profile(CONFIG_PROFILE_LOCAL, &current);
+    const char *existing_id = strcmp(server, current.server) == 0 && provform_device_id_valid(current.id)
+        ? current.id : NULL;
+    return register_server(server, code, existing_id, id, token, sleep_s);
 }
 
 // Get a device token + id. Returns 0 when paired; otherwise the number of

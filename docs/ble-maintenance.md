@@ -114,7 +114,15 @@ acknowledgement. Firmware serializes writes and following diagnostic readbacks.
 Companion shows the setting only for PicPak when diagnostics includes a known
 speed, retains the confirmed value while saving, and reads back after timeout.
 Stage accepts omitted or empty `server_url`/`pairing_code` for compatibility;
-nonempty values are rejected. Use AP setup for a custom server.
+nonempty values are rejected.
+
+Firmware that supports self-hosted pairing advertises `"local_pairing":true` in
+device info. In Automatic mode, Companion sends `stage_local` with the
+`server_url` and six-digit `pairing_code`. On `apply`, the display connects to
+its saved Wi-Fi and registers with the selected server. It activates the local
+profile after the server returns valid credentials and the display saves them.
+The display reports `local_registered` before restarting. Pairing errors leave
+the previous active profile in use.
 
 For Tesserae Cloud pairing, device info advertises `cloud_pairing_url`. Once
 authenticated, Companion can send `stage_cloud` with a one-time `cloud_code`
