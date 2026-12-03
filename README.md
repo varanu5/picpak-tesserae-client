@@ -47,8 +47,8 @@ Modelled on Tesserae's battery-native reference client
 but retargeted to the PicPak's hardware: a smaller 4-colour panel, an ESP32-C3 (RISC-V) instead of an
 S3, no PMIC (battery is read straight off an ADC), and a 2-bits-per-pixel frame format.
 
-> **Firmware version:** `0.9.16` adds Bluetooth pairing with Tesserae Cloud
-> through a compatible Tesserae Companion app.
+> **Firmware version:** `0.9.17` adds Bluetooth server changes for self-hosted
+> Tesserae through a compatible Tesserae Companion app.
 > See [`CHANGELOG.md`](CHANGELOG.md) for release notes.
 > Tested on PicPak **hardware revision v0.0.1**, migrating from **official firmware v1.1.11**
 > to this firmware and back (stock restore verified).
@@ -561,7 +561,7 @@ precedes the paint by the selected refresh duration):
   "battery_pct": 96,
   "rssi": -63,
   "ip": "10.0.20.40",
-  "fw_version": "0.9.16",
+  "fw_version": "0.9.17",
   "kind": "picpak_client",
   "panel_w": 400,
   "panel_h": 300,

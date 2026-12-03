@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.9.17
+
+- Change a self-hosted Tesserae server from Bluetooth maintenance in
+  Tesserae Companion v0.9.0. PicPak uses its saved Wi-Fi and activates the
+  new Local REST profile after pairing succeeds. [PR #12](https://github.com/varanu5/picpak-tesserae-client/pull/12)
+- Reuse the existing device ID when the same PicPak pairs through another
+  address. If Tesserae asks for permission, use **Allow re-pair** on the
+  existing device's page and retry with a valid pairing code.
+- Improve short-press exit from Bluetooth maintenance and clear the QR screen
+  after successful setup, a button exit, or the five-minute timeout.
+
+Thanks to @charmmmz for contributing Bluetooth server changes.
+
 ## 0.9.16
 
 - Pair PicPak with Tesserae Cloud from a compatible Tesserae Companion app over

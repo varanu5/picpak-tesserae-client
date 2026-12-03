@@ -286,19 +286,22 @@ void config_forget_relay_pairing(void) {
     r->code[0]=r->token[0]=r->etag[0]=r->config_etag[0]=0;
     memset(r->key,0,32); memset(r->priv,0,32); (void)finish(v);
 }
-esp_err_t config_save_cloud_pairing(const char *id, const char *token, uint32_t sleep_s) {
-    if (!id[0] || !token[0] || strlen(id) >= sizeof s_profiles.rest[1].id ||
-        strlen(token) >= sizeof s_profiles.rest[1].token) return ESP_ERR_INVALID_ARG;
+esp_err_t config_save_rest_pairing(config_profile_t mode, const char *server, const char *id,
+                                  const char *token, uint32_t sleep_s) {
+    if ((mode != CONFIG_PROFILE_LOCAL && mode != CONFIG_PROFILE_CLOUD) ||
+        !server[0] || strlen(server) >= sizeof s_profiles.rest[0].server ||
+        !id[0] || strlen(id) >= sizeof s_profiles.rest[0].id ||
+        !token[0] || strlen(token) >= sizeof s_profiles.rest[0].token) return ESP_ERR_INVALID_ARG;
     profiles_t *next = copy();
     if (!next) return ESP_ERR_NO_MEM;
-    rest_t *cloud = &next->rest[1];
-    memset(cloud, 0, sizeof *cloud);
-    strlcpy(cloud->server, TESSERAE_BLE_CLOUD_URL, sizeof cloud->server);
-    strlcpy(cloud->id, id, sizeof cloud->id);
-    strlcpy(cloud->token, token, sizeof cloud->token);
-    cloud->ever_paired = 1;
-    next->sleep[CONFIG_PROFILE_CLOUD] = sleep_s;
-    next->active = CONFIG_PROFILE_CLOUD;
+    rest_t *target = &next->rest[mode == CONFIG_PROFILE_CLOUD];
+    memset(target, 0, sizeof *target);
+    strlcpy(target->server, server, sizeof target->server);
+    strlcpy(target->id, id, sizeof target->id);
+    strlcpy(target->token, token, sizeof target->token);
+    target->ever_paired = 1;
+    next->sleep[mode] = sleep_s;
+    next->active = mode;
     next->frame_url[0] = 0;
     return finish(next);
 }

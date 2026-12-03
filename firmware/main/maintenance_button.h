@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define MAINTENANCE_BUTTON_DEBOUNCE_MS 50u
+#define MAINTENANCE_BUTTON_DEBOUNCE_MS 30u
 #define MAINTENANCE_BUTTON_HOLD_MS 3000u
 
 typedef struct {

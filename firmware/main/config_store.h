@@ -108,7 +108,6 @@ esp_err_t config_set_lowbatt_screen(bool pending);
 #define TESSERAE_BLE_CLOUD_URL SETUP_CLOUD_URL
 #endif
 
-esp_err_t config_save_cloud_pairing(const char *id, const char *token, uint32_t sleep_s);
 typedef enum { CONFIG_PROFILE_MQTT=0, CONFIG_PROFILE_LOCAL=1,
                CONFIG_PROFILE_RELAY=2, CONFIG_PROFILE_CLOUD=3 } config_profile_t;
 typedef struct {
@@ -122,6 +121,8 @@ bool config_rest_unpaired(void);
 esp_err_t config_note_rest_unregistered(void);
 bool config_relay_revoked(void);
 esp_err_t config_save_pairing(const char *id, const char *token, bool consume_code);
+esp_err_t config_save_rest_pairing(config_profile_t mode, const char *server, const char *id,
+                                  const char *token, uint32_t sleep_s);
 // Save only the selected connection; blank codes preserve matching credentials.
 esp_err_t config_save_connection(config_profile_t mode, const char *server,
     const char *id, const char *code, const char *user, const char *password);

@@ -11,6 +11,7 @@
 #include "board.h"
 #include "wake_align.h"
 #include "http_redirect.h"
+#include "provision_form.h"
 
 #include <string.h>
 #include <strings.h>   // strcasecmp
@@ -286,14 +287,48 @@ static int pair_request(const char *server, const uint8_t mac[6], const char *id
     return http_do(HTTP_METHOD_POST, url, NULL, code, NULL, body, response);
 }
 
-int rest_register_cloud(const char *code, char id[64], char token[80], uint32_t *sleep_s) {
+static int discover_pairing_id(const char *server, const uint8_t mac[6], char id[64],
+                               resp_t *response) {
+    int status = pair_request(server, mac, id, NULL, response);
+    http_end();
+    cJSON *json = status == 200 && !response->overflow
+        ? cJSON_ParseWithOpts(response->body, NULL, true) : NULL;
+    memset(response->body, 0, response->cap);
+    const cJSON *registered = cJSON_GetObjectItemCaseSensitive(json, "registered");
+    const cJSON *matched_id = cJSON_GetObjectItemCaseSensitive(json, "device_id");
+    int result = -1;
+    if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(json, "repair_required"))) {
+        result = REST_LOCAL_REPAIR_REQUIRED;
+    } else if (cJSON_IsTrue(registered) && cJSON_IsString(matched_id) &&
+               provform_device_id_valid(matched_id->valuestring)) {
+        strlcpy(id, matched_id->valuestring, 64);
+        result = 200;
+    } else if (cJSON_IsFalse(registered) &&
+               cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(json, "discovered"))) {
+        result = 200;
+    }
+    cJSON_Delete(json);
+    return result;
+}
+
+static int register_server(const char *server, const char *code, const char *existing_id,
+                           bool discover, char id[64], char token[80], uint32_t *sleep_s,
+                           bool (*cancelled)(void)) {
+    if (cancelled && cancelled()) return -1;
     uint8_t mac[6];
     if (esp_read_mac(mac, ESP_MAC_WIFI_STA) != ESP_OK) return -1;
-    char requested_id[24];
-    snprintf(requested_id, sizeof requested_id, "picpak-%02x%02x%02x", mac[3], mac[4], mac[5]);
+    char requested_id[64];
+    if (existing_id) strlcpy(requested_id, existing_id, sizeof requested_id);
+    else snprintf(requested_id, sizeof requested_id, "picpak-%02x%02x%02x", mac[3], mac[4], mac[5]);
     static char body[REST_RESP_MAX];
     resp_t response = { .body = body, .cap = sizeof body, .no_redirect = true };
-    int status = pair_request(TESSERAE_BLE_CLOUD_URL, mac, requested_id, code, &response);
+    if (discover) {
+        int discovered = discover_pairing_id(server, mac, requested_id, &response);
+        if (discovered != 200) return discovered;
+        response = (resp_t){ .body = body, .cap = sizeof body, .no_redirect = true };
+    }
+    if (cancelled && cancelled()) return -1;
+    int status = pair_request(server, mac, requested_id, code, &response);
     http_end();
     bool success = status == 200 || status == 201;
     cJSON *json = success && !response.overflow ? cJSON_ParseWithOpts(body, NULL, true) : NULL;
@@ -302,7 +337,8 @@ int rest_register_cloud(const char *code, char id[64], char token[80], uint32_t 
     const cJSON *returned_token = cJSON_GetObjectItemCaseSensitive(json, "device_token");
     const cJSON *config = cJSON_GetObjectItemCaseSensitive(json, "config");
     const cJSON *sleep = cJSON_GetObjectItemCaseSensitive(config, "sleep_interval_s");
-    bool valid = cJSON_IsString(returned_id) && returned_id->valuestring[0] &&
+    bool valid = !cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(json, "registered"))
+        && cJSON_IsString(returned_id) && returned_id->valuestring[0] &&
         strlen(returned_id->valuestring) < 64 && cJSON_IsString(returned_token) &&
         returned_token->valuestring[0] && strlen(returned_token->valuestring) < 80;
     if (valid) {
@@ -313,6 +349,42 @@ int rest_register_cloud(const char *code, char id[64], char token[80], uint32_t 
     }
     cJSON_Delete(json);
     return valid ? 200 : success ? -1 : status;
+}
+
+int rest_register_cloud(const char *code, char id[64], char token[80], uint32_t *sleep_s) {
+    return register_server(TESSERAE_BLE_CLOUD_URL, code, NULL, false, id, token, sleep_s, NULL);
+}
+
+static size_t origin_without_default_port(const char *origin) {
+    const char *port = strncmp(origin, "https://", 8) == 0 ? ":443" : ":80";
+    size_t len = strlen(origin), port_len = strlen(port);
+    return strcmp(origin + len - port_len, port) == 0 ? len - port_len : len;
+}
+
+static bool same_http_origin(const char *a, const char *b) {
+    size_t len = origin_without_default_port(a);
+    return len == origin_without_default_port(b) && strncasecmp(a, b, len) == 0;
+}
+
+static bool same_local_server(const char *server, const char *origin, const char *saved) {
+    char saved_origin[160];
+    return http_origin(saved, saved_origin, sizeof saved_origin) &&
+        same_http_origin(origin, saved_origin) &&
+        strcmp(server + strlen(origin), saved + strlen(saved_origin)) == 0;
+}
+
+int rest_register_local(const char *server, const char *code, char id[64],
+                        char token[80], uint32_t *sleep_s, bool (*cancelled)(void)) {
+    char origin[160];
+    if (!http_origin(server, origin, sizeof origin) ||
+        strpbrk(server, "?#\\ \t\r\n") || same_http_origin(origin, TESSERAE_BLE_CLOUD_URL))
+        return -1;
+    config_profile_view_t current;
+    config_get_profile(CONFIG_PROFILE_LOCAL, &current);
+    const char *existing_id = same_local_server(server, origin, current.server) &&
+        provform_device_id_valid(current.id)
+        ? current.id : NULL;
+    return register_server(server, code, existing_id, !existing_id, id, token, sleep_s, cancelled);
 }
 
 // Get a device token + id. Returns 0 when paired; otherwise the number of
