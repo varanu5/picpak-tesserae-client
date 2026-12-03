@@ -121,8 +121,12 @@ device info. In Automatic mode, Companion sends `stage_local` with the
 `server_url` and six-digit `pairing_code`. On `apply`, the display connects to
 its saved Wi-Fi and registers with the selected server. It activates the local
 profile after the server returns valid credentials and the display saves them.
-The display reports `local_registered` before restarting. Pairing errors leave
-the previous active profile in use.
+When the address changes, the display checks whether the server already knows
+its MAC address and uses the existing device ID if found. If the server asks
+for permission, choose **Allow re-pair** on that display's page in
+**Settings > Devices**, then try again with a valid pairing code.
+The display reports `local_registered`, clears the QR, and restarts. Pairing
+errors leave the previous active profile in use.
 
 For Tesserae Cloud pairing, device info advertises `cloud_pairing_url`. Once
 authenticated, Companion can send `stage_cloud` with a one-time `cloud_code`

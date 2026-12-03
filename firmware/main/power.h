@@ -10,7 +10,8 @@ void power_measure_battery(void);  // read + cache once (call early, before WiFi
 int  power_battery_mv(void);   // cached Li-Po mV (measures on first call if not yet cached)
 int  power_battery_pct(int mv); // 0..100 via a Li-Po discharge curve (pass mv from power_battery_mv)
 
-bool power_button_held(void);  // GPIO2 currently pressed (active-low)
+void power_prepare_button(void);  // Restore GPIO2 to digital input after battery measurement.
+bool power_button_held(void);     // GPIO2 currently pressed (active-low)
 
 // Boot button-hold gesture, classified on RELEASE (see thresholds in defaults.h).
 // Run the boot-hold window: block while the button is held at boot (keeping USB

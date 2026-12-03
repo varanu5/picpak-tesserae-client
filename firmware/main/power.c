@@ -81,20 +81,33 @@ static int s_batt_mv = -1;   // cached reading; <0 = not yet measured this boot 
 void power_measure_battery(void) { s_batt_mv = power_read_mv(); }
 
 int power_battery_mv(void) {
-    if (s_batt_mv < 0) s_batt_mv = power_read_mv();
+    if (s_batt_mv < 0) {
+        s_batt_mv = power_read_mv();
+        power_prepare_button();
+    }
     return s_batt_mv;
 }
 
 // mV -> % via the PhotoPainter Li-Po discharge curve (see battpct.h — granular high-end).
 int power_battery_pct(int mv) { return battpct(mv); }
 
+void power_prepare_button(void) {
+    const gpio_config_t button = {
+        .pin_bit_mask = 1ULL << PIN_BTN,
+        .mode = GPIO_MODE_INPUT,
+        .pull_up_en = GPIO_PULLUP_ENABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    gpio_config(&button);
+}
+
 bool power_button_held(void) {
-    gpio_set_direction(PIN_BTN, GPIO_MODE_INPUT);
-    gpio_set_pull_mode(PIN_BTN, GPIO_PULLUP_ONLY);
     return gpio_get_level(PIN_BTN) == 0;   // active-low
 }
 
 btn_gesture_t power_boot_gesture(void) {
+    power_prepare_button();
     if (!power_button_held()) return BTN_GESTURE_NONE;   // timer wake, or a tap already released
     // Button is held. The one-blink wake acknowledge already fired in app_main;
     // add the hold progression as screen-free feedback of how long it is held:

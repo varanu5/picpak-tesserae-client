@@ -591,14 +591,18 @@ static void apply_local(auth_mode_t auth)
     }
     char id[64], token[80] = {0};
     uint32_t sleep_s;
-    int status = rest_register_local(config.local_server, config.local_code, id, token, &sleep_s);
+    int status = rest_register_local(config.local_server, config.local_code, id, token, &sleep_s,
+                                     command_cancelled);
     memset(config.local_code, 0, sizeof config.local_code);
     memset(config.password, 0, sizeof config.password);
     if (status != 200) {
         ble_wifi_stop();
-        send_simple(auth, "server_failed", status == 403 ?
-                    "The server refused the pairing code. Get a new code and try again." :
-                    "Could not confirm registration with the self-hosted server");
+        const char *message = "Could not confirm registration with the self-hosted server";
+        if (status == REST_LOCAL_REPAIR_REQUIRED)
+            message = "On the server, open this display under Settings > Devices and choose Allow re-pair. Then try again.";
+        else if (status == 403)
+            message = "The server refused the pairing code. Get a new code and try again.";
+        send_simple(auth, "server_failed", message);
         return;
     }
 
@@ -1330,8 +1334,8 @@ static ble_setup_result_t run_session(uint32_t timeout_s, bool photo)
         s_result = BLE_SETUP_RESULT_ERROR;
         goto cleanup;
     }
-    // Battery measurement uses this same GPIO as an ADC input. The helper
-    // restores its digital input/pull-up before polling the physical button.
+    // Battery measurement uses this same GPIO as an ADC input.
+    power_prepare_button();
     int64_t started = esp_timer_get_time();
     int64_t deadline = started + (int64_t)timeout_s * 1000000;
     maintenance_button_t button = maintenance_button_init(
@@ -1340,9 +1344,12 @@ static ble_setup_result_t run_session(uint32_t timeout_s, bool photo)
         int64_t now = esp_timer_get_time();
         int64_t activity = atomic_load(&s_photo_activity);
         int64_t expires = photo && activity ? activity + 300000000LL : deadline;
-        if (now >= expires || (photo && now - started >= 600000000LL)) break;
+        if (now >= expires || (photo && now - started >= 600000000LL)) {
+            if (!photo) ESP_LOGI(TAG, "Bluetooth maintenance timed out");
+            break;
+        }
         EventBits_t bits = xEventGroupWaitBits(s_events, BIT_DONE, pdFALSE, pdTRUE,
-                                               pdMS_TO_TICKS(20));
+                                               pdMS_TO_TICKS(10));
         if (bits & BIT_DONE) break;
         if (maintenance_button_poll(&button, power_button_held(),
                                      (uint32_t)(esp_timer_get_time() / 1000))) {
@@ -1360,7 +1367,8 @@ cleanup:
     ble_wifi_stop();
     scrub_session();
     if (!photo && (s_result == BLE_SETUP_RESULT_TIMEOUT || s_result == BLE_SETUP_RESULT_ERROR ||
-        s_result == BLE_SETUP_RESULT_REBOOT || s_result == BLE_SETUP_RESULT_CANCELLED)) {
+        s_result == BLE_SETUP_RESULT_REBOOT || s_result == BLE_SETUP_RESULT_CANCELLED ||
+        s_result == BLE_SETUP_RESULT_CONFIGURED)) {
         // Do not leave an expired QR on the screen if the server is offline.
         // Closing diagnostics keeps the saved screen mode. In manual mode,
         // explain how to wake photo reception instead of implying it was disabled.
