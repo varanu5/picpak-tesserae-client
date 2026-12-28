@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 varanu5 <https://github.com/varanu5>
 #include "config_store.h"
+#include "panel_revision.h"
 #include "defaults.h"
 
 #include <string.h>
@@ -113,33 +114,65 @@ void config_set_wifi(const char *ssid, const char *pass) {
     }
 }
 
-// Refresh waveform (0=5s, 1=10s, 2=native). Transport-agnostic device setting,
-// so it lives in the state namespace next to sleep_s. Portal-set, epd_init reads it.
-void config_set_waveform(uint8_t mode) {
-    (void)config_save_waveform(mode);
+// One NVS write keeps the mode and its sync revision together across resets.
+static display_setting_t read_display(uint8_t fallback) {
+    display_setting_t value = {.mode = fallback};
+    nvs_handle_t h;
+    if (nvs_open(NS_STATE, NVS_READONLY, &h) != ESP_OK) return value;
+    uint64_t raw;
+    uint8_t legacy;
+    if (nvs_get_u64(h, "display", &raw) == ESP_OK &&
+        display_mode_valid((uint8_t)raw) && (raw >> 8) < INT32_MAX) {
+        value.mode = (uint8_t)raw;
+        value.revision = raw >> 8;
+    } else if (nvs_get_u8(h, "waveform", &legacy) == ESP_OK && legacy <= DISPLAY_NATIVE) {
+        value.mode = legacy;
+    }
+    nvs_close(h);
+    return value;
 }
-esp_err_t config_save_waveform(uint8_t mode) {
-    if (mode > 2) return ESP_ERR_INVALID_ARG;
+
+display_setting_t config_display(void) {
+    display_setting_t current = read_display(DEFAULT_WAVEFORM);
+    if (!panel_allows_mode(current.mode)) current.mode = DISPLAY_NATIVE;
+    return current;
+}
+
+uint8_t config_get_waveform(uint8_t fallback) {
+    return panel_external_luts() ? read_display(fallback).mode : DISPLAY_NATIVE;
+}
+
+esp_err_t config_apply_display(int32_t mode, int32_t revision) {
+    if (!display_mode_valid(mode) || revision < 0 || revision == INT32_MAX)
+        return ESP_ERR_INVALID_ARG;
+    if (!panel_allows_mode(mode) || panel_revision() == PANEL_UNVERIFIED)
+        return ESP_ERR_NOT_SUPPORTED;
+    display_setting_t current = read_display(DEFAULT_WAVEFORM);
+    if (revision < current.revision ||
+        (revision == current.revision && mode == current.mode)) return ESP_OK;
     nvs_handle_t h;
     esp_err_t err = nvs_open(NS_STATE, NVS_READWRITE, &h);
     if (err != ESP_OK) return err;
-    uint8_t current;
-    if (nvs_get_u8(h, "waveform", &current) == ESP_OK && current == mode) {
-        nvs_close(h);
-        return ESP_OK;
-    }
-    err = nvs_set_u8(h, "waveform", mode);
+    err = nvs_set_u64(h, "display", ((uint64_t)revision << 8) | mode);
     if (err == ESP_OK) err = nvs_commit(h);
     nvs_close(h);
+    if (err == ESP_OK && mode != current.mode) config_clear_frame_ref();
     return err;
 }
-uint8_t config_get_waveform(uint8_t fallback) {
-    nvs_handle_t h; uint8_t v = fallback;
-    if (nvs_open(NS_STATE, NVS_READONLY, &h) != ESP_OK) return fallback;
-    if (nvs_get_u8(h, "waveform", &v) != ESP_OK) v = fallback;
-    nvs_close(h);
-    return v <= 2 ? v : fallback;
+
+void config_set_waveform(uint8_t mode) {
+    (void)config_save_waveform(mode);
 }
+
+esp_err_t config_save_waveform(uint8_t mode) {
+    if (!panel_allows_mode(mode)) return ESP_ERR_NOT_SUPPORTED;
+    // A temporary Native fallback must not overwrite the user's saved choice.
+    if (panel_revision() == PANEL_UNVERIFIED) return ESP_OK;
+    display_setting_t current = read_display(DEFAULT_WAVEFORM);
+    if (mode == current.mode) return ESP_OK;
+    return config_apply_display(mode, current.revision + 1);
+}
+
 static bool read_photo_config(uint8_t value[33]) {
     nvs_handle_t h;
     if (nvs_open(NS_STATE, NVS_READONLY, &h) != ESP_OK) return false;

@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 varanu5 <https://github.com/varanu5>
 #include "heartbeat.h"
+#include "config_store.h"
+#include "panel_revision.h"
 #include "defaults.h"
 #include "board.h"
 #include "power.h"
@@ -40,11 +42,14 @@ void heartbeat_json(char *dst, size_t dst_sz, int sleep_interval_s,
 
     // Object left open (no closing brace) so the optional button report can be
     // appended before it is closed below.
+    display_setting_t display = config_display();
     int n = snprintf(dst, dst_sz,
         "{\"battery_mv\":%d,\"battery_pct\":%d,\"rssi\":%d,\"ip\":\"%s\","
+        "\"picpak_chroma\":%d,\"picpak_mode\":%u,\"picpak_rev\":%ld,"
         "\"fw_version\":\"%s\",\"kind\":\"%s\",\"panel_w\":%d,\"panel_h\":%d,"
         "\"sleep_interval_s\":%d,\"next_sleep_s\":%d,\"wake_reason\":\"%s\"",
-        mv, pct, rssi, ip, FW_VERSION, DEVICE_KIND, EPD_W, EPD_H,
+        mv, pct, rssi, ip, panel_external_luts(), (unsigned)display.mode, (long)display.revision,
+        FW_VERSION, DEVICE_KIND, EPD_W, EPD_H,
         sleep_interval_s, sleep_interval_s, wake_reason_str(reset_reason));
     if (n < 0 || (size_t)n >= dst_sz) goto truncated;
     // Absolute epoch the device intends to wake next (reference parity). The

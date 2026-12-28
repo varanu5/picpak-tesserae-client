@@ -5,6 +5,5 @@
 #include <stdint.h>
 #include <stddef.h>
 
-// GET `url`, streaming the body into `buf` (max `buf_sz`). Returns the number
-// of bytes read on HTTP 200, or -1 on any error / non-200.
-int image_fetch(const char *url, uint8_t *buf, size_t buf_sz);
+// Stage a validated frame for MQTT. Returns its wire length or -1.
+int image_fetch(const char *url);

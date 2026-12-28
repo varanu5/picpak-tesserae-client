@@ -14,6 +14,7 @@
 #include "wifi_credentials.h"
 #include "mqtt_parse.h"
 #include "config_store.h"
+#include "panel_revision.h"
 #include "epd_driver.h"   // epd_waveform_t (portal <-> driver value contract)
 #include "relay.h"        // RELAY_DEFAULT_URL
 #include "defaults.h"
@@ -155,6 +156,7 @@ static const char k_portal_html[] =
 ".radio{display:flex;align-items:flex-start;gap:12px;padding:12px;border:1px solid var(--border);border-radius:8px;margin:0 0 9px;cursor:pointer;font-weight:400}\n"
 ".radio:last-child{margin-bottom:0}.radio input{flex:none;width:18px;height:18px;margin:2px 0 0;accent-color:var(--accent)}\n"
 ".radio:has(input:checked){background:var(--soft);border-color:var(--accent)}\n"
+".radio:has(input:disabled){cursor:not-allowed;background:var(--soft);color:var(--muted)}\n"
 ".radio strong{font-size:14px;font-weight:600}.radio .hint{display:block;margin-top:3px}\n"
 ".badge{display:inline-block;vertical-align:1px;font-size:10px;font-weight:500;color:var(--muted);border:1px solid var(--border);border-radius:4px;padding:1px 5px;margin-left:5px}\n"
 ".refresh-help{margin-top:12px}.refresh-help p+p{margin-top:6px}\n"
@@ -183,18 +185,19 @@ static const char k_portal_html[] =
 "<div class=\"field\"><label for=\"network\">Or pick a nearby network</label><select id=\"network\"><option value=\"\">Choose a network</option>{{networks}}</select><p class=\"hint\">2.4 GHz networks found when setup opened. For a hidden network, enter its name above.</p></div>\n"
 "<div class=\"field\"><label for=\"pass\">Password</label><div class=\"password\"><input id=\"pass\" name=\"pass\" type=\"password\" maxlength=\"64\" autocomplete=\"new-password\"><button type=\"button\" id=\"toggle\" aria-label=\"Show password\" aria-controls=\"pass\" aria-pressed=\"false\">Show</button></div><p class=\"hint\">Leave blank to keep the password for the same network, or to join a different open network.</p></div>\n"
 "</section>\n"
-"<section class=\"card\"><h2 id=\"refresh-title\">Refresh speed</h2>\n"
+"<section class=\"card\"><h2 id=\"refresh-title\">Display mode</h2>\n"
 "<fieldset aria-labelledby=\"refresh-title\">\n"
-"<label class=\"radio\" for=\"wf-5s\"><input type=\"radio\" name=\"waveform\" value=\"5s\" id=\"wf-5s\" {{wave_5s}}><span><strong>5 s</strong><span class=\"badge\">Experimental</span><span class=\"hint\">Fastest updates. Colors may look softer than Native.</span></span></label>\n"
-"<label class=\"radio\" for=\"wf-10s\"><input type=\"radio\" name=\"waveform\" value=\"10s\" id=\"wf-10s\" {{wave_10s}}><span><strong>10 s</strong><span class=\"badge\">Experimental</span><span class=\"hint\">A slower fast mode. Compare color quality on your display.</span></span></label>\n"
+"<label class=\"radio\" for=\"wf-5s\"><input type=\"radio\" name=\"waveform\" value=\"5s\" id=\"wf-5s\" {{wave_5s}}><span><strong>5 s</strong><span class=\"badge\">{{fast_badge}}</span><span class=\"hint\">Fastest updates. Colors may look softer than Native.</span></span></label>\n"
+"<label class=\"radio\" for=\"wf-10s\"><input type=\"radio\" name=\"waveform\" value=\"10s\" id=\"wf-10s\" {{wave_10s}}><span><strong>10 s</strong><span class=\"badge\">{{fast_badge}}</span><span class=\"hint\">A slower fast mode. Compare color quality on your display.</span></span></label>\n"
 "<label class=\"radio\" for=\"wf-native\"><input type=\"radio\" name=\"waveform\" value=\"native\" id=\"wf-native\" {{wave_native}}><span><strong>Native</strong><span class=\"badge\">Default</span><span class=\"hint\">Uses the panel's built-in waveform. Refresh takes longer.</span></span></label>\n"
+"<label class=\"radio\" for=\"wf-chroma\"><input type=\"radio\" name=\"waveform\" value=\"chroma\" id=\"wf-chroma\" {{wave_chroma}}><span><strong>Chroma 16</strong><span class=\"badge\" id=\"chroma-badge\">{{chroma_badge}}</span><span class=\"hint\">Expands the palette from 4 to 16 colors for smoother shading in photos. Refresh takes about 30 seconds.</span></span></label>\n"
 "</fieldset>\n"
-"<div class=\"refresh-help\"><p class=\"hint\">Your refresh choice is saved with the other settings using Save &amp; restart below. The selected speed applies to images and all built-in screens. Native is the default until you choose another speed. Hold the front button for 20 seconds to return to setup.</p></div>\n"
+"<div class=\"refresh-help\"><p class=\"hint\">{{display_help}}</p></div>\n"
 "</section>\n"
 "<section class=\"card\"><h2>Connection</h2>\n"
 "<noscript><p class=\"hint\">Fill in the fields for your selected connection only.</p></noscript>\n"
 "<label class=\"radio\"><input type=\"radio\" name=\"transport\" value=\"rest\" id=\"transport-rest\" {{transport_rest}}><span><strong>Local REST</strong><span class=\"hint\">Connect directly to your Tesserae server.</span></span></label>\n"
-"<label class=\"radio\"><input type=\"radio\" name=\"transport\" value=\"cloud\" id=\"transport-cloud\" {{transport_cloud}}><span><strong>Cloud</strong><span class=\"hint\">Connect to Tesserae Cloud with a claim code.</span></span></label>\n"
+"<label class=\"radio\"><input type=\"radio\" name=\"transport\" value=\"cloud\" id=\"transport-cloud\" {{transport_cloud}}><span><strong>Cloud</strong><span class=\"hint\">Connect to Tesserae Cloud with a claim code. Chroma 16 support is in development.</span><span class=\"hint\" id=\"cloud-fallback\" role=\"status\" hidden>Native selected for Cloud. You can also choose 5 s or 10 s.</span></span></label>\n"
 "<label class=\"radio\"><input type=\"radio\" name=\"transport\" value=\"relay\" id=\"transport-relay\" {{transport_relay}}><span><strong>Relay</strong><span class=\"hint\">Receive encrypted images through a relay.</span></span></label>\n"
 "<label class=\"radio\"><input type=\"radio\" name=\"transport\" value=\"mqtt\" id=\"transport-mqtt\" {{transport_mqtt}}><span><strong>MQTT broker</strong><span class=\"hint\">Subscribe to retained frame topics on your broker.</span></span></label>\n"
 "</section>\n"
@@ -224,8 +227,18 @@ static const char k_portal_html[] =
 "</form>\n"
 "<footer>Dashboard companion · <span>dmellok/tesserae</span><br>PicPak firmware · <span>varanu5</span></footer>\n"
 "<script>\n"
+"const chroma=document.getElementById('wf-chroma'),nativeMode=document.getElementById('wf-native');\n"
+"const nativeOnly=document.getElementById('wf-5s').disabled;\n"
+"let restoreChroma=chroma.hasAttribute('data-restore');\n"
+"document.querySelectorAll('input[name=waveform]').forEach(input=>input.addEventListener('change',()=>{restoreChroma=false;document.getElementById('cloud-fallback').hidden=true;}));\n"
 "function updateTransport(){\n"
 "const relay=document.getElementById('transport-relay').checked,cloud=document.getElementById('transport-cloud').checked,mqtt=document.getElementById('transport-mqtt').checked;\n"
+"if(!nativeOnly){\n"
+"if(cloud&&chroma.checked){restoreChroma=true;nativeMode.checked=true;}\n"
+"chroma.disabled=cloud;\n"
+"document.getElementById('cloud-fallback').hidden=!cloud||!restoreChroma;\n"
+"if(!cloud&&restoreChroma){chroma.checked=true;restoreChroma=false;}\n"
+"document.getElementById('chroma-badge').textContent=cloud?'In development':'Experimental';}\n"
 "for(const [id,active] of [['mqtt-fields',mqtt],['rest-fields',!relay&&!cloud&&!mqtt],['cloud-fields',cloud],['relay-fields',relay]]){\n"
 "const section=document.getElementById(id);section.hidden=!active;\n"
 "section.querySelectorAll('input').forEach(input=>{input.disabled=!active;input.required=active&&input.hasAttribute('data-required');});\n"
@@ -276,7 +289,30 @@ static const char *view_value(const char *key,void *context) {
     if (!strcmp(key,"networks")) return v->networks;
     if (!strcmp(key,"nonce")) return s_nonce;
     if (!strcmp(key,"version")) return FW_VERSION;
-    if (!strcmp(key,"wave_native")) return v->display_mode == DISPLAY_NATIVE ? "checked" : "";
+    if (!strcmp(key,"display_help")) {
+        if (panel_revision() == PANEL_UNVERIFIED)
+            return "Panel ID could not be verified. Native is active temporarily. Restart to retry detection.";
+        if (!panel_external_luts())
+            return "Only Native is available on this panel. Fast modes and Chroma 16 require panel ID 060101.";
+        return "Save &amp; restart applies your choice to images and all built-in screens. You can also change "
+               "the mode in Tesserae. Hold the front button for 20 seconds to return to setup.";
+    }
+    if (!panel_external_luts()) {
+        if (!strcmp(key,"wave_native")) return "checked";
+        if (!strcmp(key,"wave_5s") || !strcmp(key,"wave_10s") || !strcmp(key,"wave_chroma"))
+            return "disabled";
+        if (!strcmp(key,"fast_badge") || !strcmp(key,"chroma_badge"))
+            return panel_revision() == PANEL_OTHER ? "Unsupported panel" : "ID unverified";
+    }
+    if (!strcmp(key,"fast_badge")) return "Experimental";
+    if (!strcmp(key,"chroma_badge")) return v->cloud ? "In development" : "Experimental";
+    if (!strcmp(key,"wave_chroma")) {
+        if (v->cloud) return v->display_mode == DISPLAY_CHROMA ? "disabled data-restore" : "disabled";
+        return v->display_mode == DISPLAY_CHROMA ? "checked" : "";
+    }
+    if (!strcmp(key,"wave_native"))
+        return v->display_mode == DISPLAY_NATIVE || (v->cloud && v->display_mode == DISPLAY_CHROMA)
+            ? "checked" : "";
     if (!strcmp(key,"wave_5s")) return v->display_mode == DISPLAY_FAST_5S ? "checked" : "";
     if (!strcmp(key,"wave_10s")) return v->display_mode == DISPLAY_FAST_10S ? "checked" : "";
     return NULL;
@@ -395,6 +431,8 @@ static esp_err_t h_save(httpd_req_t *req) {
     setup_request_t fields;
     const char *error=setup_request_parse(body,s_nonce,old_ssid,old_pass,profile.id,&fields);
     memset(old_pass,0,sizeof old_pass); memset(body,0,sizeof body);
+    if(!error && fields.has_display_mode && !panel_allows_mode(fields.display_mode))
+        error="Only Native is available for this display.";
     if(!error && fields.cloud)
         error=setup_request_check_cloud_pairing(&fields,profile.server,profile.id,profile.paired);
     if(!error && fields.relay && !fields.relay_code[0] &&

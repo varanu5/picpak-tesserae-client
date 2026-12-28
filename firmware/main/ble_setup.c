@@ -13,6 +13,7 @@
 #include "lowbatt.h"
 #include "defaults.h"
 #include "config_store.h"
+#include "panel_revision.h"
 #include "rest_handler.h"
 #include "wifi_manager.h"
 #include "framebuf.h"
@@ -671,6 +672,11 @@ static void set_refresh_speed(auth_mode_t auth, const cJSON *root)
     }
     xSemaphoreTake(s_lock, portMAX_DELAY);
     if (command_cancelled()) { xSemaphoreGive(s_lock); return; }
+    if (!panel_allows_mode(mode)) {
+        xSemaphoreGive(s_lock);
+        send_simple(auth, "error", "Only Native is available for this display");
+        return;
+    }
     esp_err_t err = config_save_waveform(mode);
     xSemaphoreGive(s_lock);
     if (err != ESP_OK) {

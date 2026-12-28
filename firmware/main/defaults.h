@@ -29,13 +29,12 @@
 #endif
 
 #ifndef FW_VERSION
-#define FW_VERSION          "0.9.17"
+#define FW_VERSION          "0.9.22"
 #endif
 #define DEVICE_KIND         "picpak_client"
 
 // Panel refresh waveform — compile-time fallback when the NVS value is unset.
-// Portal-selectable and persisted (config_get/set_waveform); values match the
-// epd_waveform_t enum: 0 = 5s vendor fast, 1 = 10s vendor balanced, 2 = native MTP.
+// display_mode_t values: 0 = 5 s, 1 = 10 s, 2 = Native, 3 = Chroma 16.
 #ifndef DEFAULT_WAVEFORM
 #define DEFAULT_WAVEFORM    2   /* Native for fresh installations */
 #endif

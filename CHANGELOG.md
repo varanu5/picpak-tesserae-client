@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.9.22
+
+- Require a verified panel ID of `060101` for 5 s, 10 s and Chroma 16 across
+  setup, Bluetooth, Tesserae and local display updates.
+- Keep existing modes on supported panels. Save Native on a confirmed mismatch.
+  If identification fails, use Native and retry on the next wake without
+  overwriting the saved mode.
+
+## 0.9.21
+
+- Sync Native, 5 s, 10 s and Chroma 16 between the setup portal and compatible
+  Tesserae servers. Fresh installations start on Native.
+- Use the selected waveform for built-in screens and Bluetooth images while
+  retaining their existing 2-bit format.
+- Mark Chroma 16 as experimental in setup. The Cloud connection offers the
+  three four-colour modes while hosted Chroma support is in development.
+
+## 0.9.20
+
+- Add optional 16-colour Photo mode on compatible 400×300 PicPaks. Choose
+  calibration A or B in Tesserae after the first status update.
+- Accept packed Photo frames over REST, MQTT image downloads and cloud relay.
+  Check the frame and panel ID before applying the embedded Chroma waveform.
+- Keep the existing four-colour refresh choices and Bluetooth photo format.
+
 ## 0.9.17
 
 - Change a self-hosted Tesserae server from Bluetooth maintenance in

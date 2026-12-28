@@ -99,7 +99,8 @@ bool relay_build_status_body(char *out, size_t cap,
                              int panel_w, int panel_h,
                              const char *ip, int rssi,
                              int battery_mv, int battery_pct,
-                             const char *button, uint64_t button_event_id)
+                             const char *button, uint64_t button_event_id,
+                             bool external_luts, int32_t mode, int32_t revision)
 {
     if (!out || !cap) return false;
     out[0] = '\0';
@@ -109,6 +110,9 @@ bool relay_build_status_body(char *out, size_t cap,
     /* Same shape a REST client posts to a home /status endpoint, so home can run
      * it through its normal heartbeat pipeline unchanged. */
     bool ok = cJSON_AddStringToObject(o, "device_id", device_id ? device_id : "") &&
+              cJSON_AddNumberToObject(o, "picpak_chroma", external_luts ? 1 : 0) &&
+              cJSON_AddNumberToObject(o, "picpak_mode", mode) &&
+              cJSON_AddNumberToObject(o, "picpak_rev", revision) &&
               cJSON_AddStringToObject(o, "fw_version", fw_version ? fw_version : "");
     if (ok && panel_w > 0) ok = cJSON_AddNumberToObject(o, "panel_w", panel_w);
     if (ok && panel_h > 0) ok = cJSON_AddNumberToObject(o, "panel_h", panel_h);
@@ -157,12 +161,13 @@ bool relay_parse_config_etag(const char *json, size_t len,
 static int32_t opt_int(const cJSON *o, const char *key, int32_t absent)
 {
     const cJSON *v = cJSON_GetObjectItemCaseSensitive(o, key);
-    return cJSON_IsNumber(v) ? (int32_t)v->valuedouble : absent;
+    return cJSON_IsNumber(v) && v->valuedouble == v->valueint ? v->valueint : absent;
 }
 
 bool relay_parse_config(const char *json, size_t len, relay_devcfg_t *out)
 {
     if (!out) return false;
+    out->picpak_mode = out->picpak_rev = -1;
     out->sleep_interval_s = -1;
     out->button_wake_s    = -1;
     out->always_on        = -1;
@@ -172,6 +177,8 @@ bool relay_parse_config(const char *json, size_t len, relay_devcfg_t *out)
     if (!r) return false;
     if (!cJSON_IsObject(r)) { cJSON_Delete(r); return false; }
 
+    out->picpak_mode = opt_int(r, "picpak_mode", -1);
+    out->picpak_rev = opt_int(r, "picpak_rev", -1);
     out->sleep_interval_s = opt_int(r, "sleep_interval_s", -1);
     out->button_wake_s    = opt_int(r, "button_wake_s", -1);
 

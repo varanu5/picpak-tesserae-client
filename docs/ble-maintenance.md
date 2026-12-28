@@ -36,7 +36,7 @@ operation (network cycle or button-only sleep). Saved settings, including refres
 commands and staged but unsaved credentials are discarded. The five-minute
 deadline remains the fallback, even if a button is held or bouncing.
 
-Basic diagnostics and refresh-speed changes do not start Wi-Fi. Network scanning
+Basic diagnostics and [refresh-speed changes](#refresh-speed) do not start Wi-Fi. Network scanning
 and repair are explicit actions. Wi-Fi repair tests association and DHCP, then
 saves only Wi-Fi credentials; it does not contact Tesserae or replace REST,
 MQTT, relay, or server-registration settings. Clearing Wi-Fi opens one recovery
@@ -50,12 +50,15 @@ An expired session clears its QR from the screen before normal operation resumes
 
 ## Refresh speed
 
-The Display section exposes `Refresh Speed`: `5 s`, `10 s`, `Native`. These map
-to the existing NVS `state/waveform` values 0, 1, 2 without changing the panel's
-drivers or waveforms. They control redraw duration, not the schedule between
-updates. Faster modes trade colour margin for speed; Native uses the panel's
-built-in waveform. Approximate duration depends on the panel and conditions.
-Saving does not force an extra refresh; it applies at the next `epd_init()`.
+Tesserae Companion for iOS offers **5 s**, **10 s** and **Native** (default).
+It hides the **Refresh Speed** picker when Chroma 16 is active.
+From firmware 0.9.22, the PicPak only accepts Native unless it verifies
+panel ID `060101`, even if the app still shows faster choices.
+
+Companion uses Floyd–Steinberg dithering to prepare four-colour Bluetooth
+photos in every display mode. Even with the Chroma 16 waveform, the PicPak
+displays only those four colours. Tesserae uses Perceptual DBS dithering
+on the server to prepare photos with all 16 shades.
 
 ## Screen mode
 
@@ -100,7 +103,7 @@ Authenticated commands:
 
 | Command | Result |
 | --- | --- |
-| `{"op":"diagnostics"}` | Existing diagnostics event plus `battery_mv`, `battery_pct` and `"refresh_speed":"5s"` (or `10s`, `native`); invalid battery readings are null |
+| `{"op":"diagnostics"}` | Existing diagnostics event plus `battery_mv`, `battery_pct` and `"refresh_speed":"5s"` (or `10s`, `native`, `chroma`). Invalid battery readings are null |
 | `{"op":"set_refresh_speed","value":"10s"}` | `{"event":"refresh_speed","value":"10s"}` after successful NVS commit |
 | `{"op":"scan"}` | `scan_started`, zero or more `network` events, `scan_complete` |
 | `{"op":"stage","ssid":"…","password":"…","preserve_server":true}` | `staged`; credentials stay in RAM |
@@ -109,10 +112,14 @@ Authenticated commands:
 | `{"op":"clear_wifi"}` | `clearing_wifi` and restart into BLE recovery |
 | `{"op":"factory_reset"}` | `factory_resetting` and restart into AP setup |
 
+Firmware 0.9.21 accepts `5s`, `10s`, `native` and `chroma` for `set_refresh_speed`.
+The display mode takes effect on the next draw and leaves the sleep interval
+unchanged. The firmware stores the mode and revision together in `state/display`
+and reads `state/waveform` on upgrade until a new setting is saved.
+
 Unknown speeds and failed writes return `error` with a message, never a success
 acknowledgement. Firmware serializes writes and following diagnostic readbacks.
-Companion shows the setting only for PicPak when diagnostics includes a known
-speed, retains the confirmed value while saving, and reads back after timeout.
+Companion retains the confirmed value while saving and reads back after timeout.
 Stage accepts omitted or empty `server_url`/`pairing_code` for compatibility;
 nonempty values are rejected.
 
@@ -149,8 +156,8 @@ protocol golden vectors, QR framebuffer bounds, and existing pure firmware tests
 `IDF_PATH` may point to ESP-IDF for the host mbedTLS dependencies;
 `PICPAK_TEST_SCREEN` optionally exports the exact test QR framebuffer.
 
-Before distributing: validate QR and passkey connections, reconnects, all three
-speed settings after power cycling, Wi-Fi failure with credentials preserved,
+Before distributing, validate QR and passkey connections, reconnects, all four
+display modes after power cycling, Wi-Fi failure with credentials preserved,
 low-battery entry, short-press exit (including while scanning or joining Wi-Fi),
 five-minute timeout and sleep current on a physical PicPak.
 Host and simulator tests do not establish those hardware results.

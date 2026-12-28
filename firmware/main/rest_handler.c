@@ -134,11 +134,18 @@ static esp_err_t http_ev(esp_http_client_event_t *e) {
     } else if (e->event_id == HTTP_EVENT_ON_DATA) {
         int status = esp_http_client_get_status_code(e->client);
         if (status >= 300 && status < 400) return ESP_OK;
-        int limit = r->cap - (r->binary ? 0 : 1);
+        if (r->binary) {
+            if (status == 200 && !r->overflow) {
+                if (framebuf_write(r->len, e->data, e->data_len)) r->len += e->data_len;
+                else r->overflow = true;
+            }
+            return ESP_OK;
+        }
+        int limit = r->cap - 1;
         if (r->body && !r->overflow && e->data_len <= limit - r->len) {
             memcpy(r->body + r->len, e->data, e->data_len);
             r->len += e->data_len;
-            if (!r->binary) r->body[r->len] = '\0';
+            r->body[r->len] = '\0';
         } else if (r->body) {
             r->overflow = true;
         }
@@ -242,9 +249,10 @@ static bool upload_log(const char *body, size_t len, void *context) {
 }
 
 static int http_frame(const char *url) {
-    resp_t r = { .body = (char *)framebuf(), .cap = EPD_FB_BYTES, .binary = true };
+    resp_t r = { .binary = true };
     int status = http_do(HTTP_METHOD_GET, url, NULL, NULL, NULL, NULL, &r);
-    if (status != 200 || r.overflow || r.len != EPD_FB_BYTES) {
+    if (status != 200 || r.overflow || !framebuf_finish(r.len)) {
+        framebuf_release();
         http_end();
         return -1;
     }
@@ -550,13 +558,13 @@ static int rest_wake(esp_reset_reason_t reset_reason,
             char fullurl[320];
             resolve_url(server, urlj->valuestring, fullurl, sizeof(fullurl));
             int n = http_frame(fullurl);
-            if (n == EPD_FB_BYTES) {
+            if (n > 0) {
                 // Main owns the display and persists the ETag after a successful refresh.
                 s_frame_pending = true;
                 strlcpy(s_pending_etag, fr.etag, sizeof(s_pending_etag));
                 ESP_LOGI(TAG, "new frame buffered");
             } else {
-                ESP_LOGE(TAG, "frame size %d != %d; refusing to paint", n, EPD_FB_BYTES);
+                ESP_LOGE(TAG, "frame download or validation failed");
             }
         } else {
             ESP_LOGE(TAG, "frame 200 but no url in JSON body");
@@ -601,7 +609,14 @@ static int rest_wake(esp_reset_reason_t reset_reason,
         if (cJSON_IsObject(j)) {
             cJSON *logs = cJSON_GetObjectItemCaseSensitive(j, "logs");
             request_logs = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(logs, "upload"));
-            apply_config_sleep(cJSON_GetObjectItemCaseSensitive(j, "config"));
+            cJSON *config = cJSON_GetObjectItemCaseSensitive(j, "config");
+            apply_config_sleep(config);
+            cJSON *mode = cJSON_GetObjectItemCaseSensitive(config, "picpak_mode");
+            cJSON *rev = cJSON_GetObjectItemCaseSensitive(config, "picpak_rev");
+            if (cJSON_IsNumber(mode) && mode->valuedouble == mode->valueint &&
+                cJSON_IsNumber(rev) && rev->valuedouble == rev->valueint &&
+                config_apply_display(mode->valueint, rev->valueint) != ESP_OK)
+                ESP_LOGW(TAG, "display setting rejected");
             cJSON *np = cJSON_GetObjectItemCaseSensitive(j, "next_poll_s");
             if (cJSON_IsNumber(np) && np->valueint > 0) s_connection_ok = true;
             if (cJSON_IsNumber(np) && np->valueint > 0) next = (uint32_t)np->valueint;

@@ -1,10 +1,15 @@
-// framebuf.h — the single frame staging buffer, shared by the transports.
-// Only one transport runs per boot (NVS mode switch in main.c), so sharing
-// one static EPD_FB_BYTES buffer instead of one per handler saves 30 KB of
-// .bss on a PSRAM-less C3.
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 varanu5 <https://github.com/varanu5>
 #pragma once
-#include <stdint.h>
+#include "chroma.h"
 
-uint8_t *framebuf(void);   // EPD_FB_BYTES bytes of static SRAM
+// Only one transport runs per wake. Legacy and BLE callers use the first 30 KB.
+uint8_t *framebuf(void);
+bool framebuf_write(size_t offset, const void *data, size_t count);
+bool framebuf_finish(size_t length);
+void framebuf_release(void);
+const chroma_frame_t *framebuf_photo(void);
+
+// Takes ownership of the authenticated allocation on success only.
+bool framebuf_take(uint8_t *allocation, const uint8_t *data, size_t length);
+bool framebuf_matches(const uint8_t *data, size_t length);

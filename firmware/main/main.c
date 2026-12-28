@@ -7,6 +7,8 @@
 #include "power.h"
 #include "wake_align.h"
 #include "epd_driver.h"
+#include "epd_chroma.h"
+#include "panel_revision.h"
 #include "wifi_manager.h"
 #include "ble_setup.h"
 #include "rest_handler.h"
@@ -70,6 +72,13 @@ static bool is_power_fault_reset(esp_reset_reason_t r) {
            r == ESP_RST_WDT      || r == ESP_RST_TASK_WDT;
 }
 
+// Run before starting a transport. Only a confirmed mismatch changes NVS.
+static void prepare_display(void) {
+    panel_probe();
+    if (panel_revision() == PANEL_OTHER && config_save_waveform(DISPLAY_NATIVE) != ESP_OK)
+        ESP_LOGW(TAG, "could not save Native fallback, enforcing it for this wake");
+}
+
 void app_main(void) {
     esp_reset_reason_t reason = esp_reset_reason();
     log_capture_init();
@@ -111,6 +120,7 @@ void app_main(void) {
         }
         s_lowbatt_splash_painted = false;
         s_unpaired_splash_painted = false;
+        prepare_display();
         ble_setup_run(BLE_MAINTENANCE_TIMEOUT_S);
         // Start the normal network cycle with clean Wi-Fi/BLE task ownership.
         // Clear Wi-Fi requests persist a one-shot BLE recovery flag; timeout
@@ -137,7 +147,10 @@ void app_main(void) {
         lowbatt_action_t gate = lowbatt_gate(power_battery_mv(), false);
         manual_decision_t act = manual_decide(user_wake, gate, was_locked);
 
-        if (gate == LOWBATT_NORMAL) s_lowbatt_splash_painted = false;
+        if (gate == LOWBATT_NORMAL) {
+            s_lowbatt_splash_painted = false;
+            if (act.run_photo || act.paint == MANUAL_PAINT_READY) prepare_display();
+        }
         if (act.paint == MANUAL_PAINT_LOWBATT || gate == LOWBATT_STAY_LOW) {
             ESP_LOGW(TAG, "manual mode: battery low -> charge splash + %lu s poll",
                      (unsigned long)lowbatt_wake_s());
@@ -178,6 +191,7 @@ void app_main(void) {
         power_deep_sleep(lowbatt_wake_s());            // no return
     }
     if (want_provision) {
+        prepare_display();
         s_unpaired_splash_painted = false;
         config_clear_frame_ref();
         splash_show_setup();                           // panel shows AP name/password while you provision
@@ -222,6 +236,7 @@ void app_main(void) {
         default:
             break;   // healthy / recovered / override -> normal cycle
     }
+    prepare_display();
     // The charge screen replaced the remembered photo on every transport.
     s_lowbatt_splash_painted = false;
     if (was_locked || config_lowbatt_screen_pending()) config_clear_frame_ref();
@@ -389,7 +404,17 @@ void app_main(void) {
     }
     if (fb) {
         ESP_LOGI(TAG, "painting new frame (radio off)");
-        esp_err_t err = epd_present(fb);
+        const chroma_frame_t *photo = framebuf_photo();
+        // A queued Photo frame can predate a change back to four colors.
+        display_setting_t display = config_display();
+        esp_err_t err;
+        if (photo && display.mode != DISPLAY_CHROMA) {
+            ESP_LOGW(TAG, "skipping stale Chroma frame after display mode change");
+            err = ESP_ERR_INVALID_STATE;
+        } else {
+            err = photo ? epd_present_chroma(photo) : epd_present(fb);
+        }
+        framebuf_release();
         if (err == ESP_OK) {
             s_unpaired_splash_painted = false;
             config_set_lowbatt_screen(false);

@@ -79,7 +79,8 @@ bool relay_build_status_body(char *out, size_t cap,
                              int panel_w, int panel_h,
                              const char *ip, int rssi,
                              int battery_mv, int battery_pct,
-                             const char *button, uint64_t button_event_id);
+                             const char *button, uint64_t button_event_id,
+                             bool external_luts, int32_t mode, int32_t revision);
 
 /* ---- device config (docs/relay/contract.md, "Device config") -------------
  *
@@ -103,6 +104,7 @@ bool relay_parse_config_etag(const char *json, size_t len,
  * we have", NOT "reset to a default" -- a sentinel rather than a zero, because
  * 0 is a legitimate value for button_wake_s. */
 typedef struct {
+    int32_t picpak_mode, picpak_rev;
     int32_t sleep_interval_s;   /* -1 when absent */
     int32_t button_wake_s;      /* -1 when absent */
     int8_t  always_on;          /* -1 when absent, else 0/1 */

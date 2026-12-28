@@ -47,11 +47,12 @@ static bool s_frame_pending;     // framebuf() holds a validated new frame
 static char s_pending_url[256];  // its URL; persisted only after a successful paint
 
 static void apply_config_payload(const char *data, int len) {
-    int32_t v;
-    if (!mqtt_extract_int(data, (size_t)len, "sleep_interval_s", &v)) {
-        ESP_LOGW(TAG, "config payload had no sleep_interval_s; ignoring");
-        return;
-    }
+    int32_t mode, revision, v;
+    if (mqtt_extract_int(data, (size_t)len, "picpak_mode", &mode) &&
+        mqtt_extract_int(data, (size_t)len, "picpak_rev", &revision) &&
+        config_apply_display(mode, revision) != ESP_OK)
+        ESP_LOGW(TAG, "display setting rejected");
+    if (!mqtt_extract_int(data, (size_t)len, "sleep_interval_s", &v)) return;
     if (v < SLEEP_INTERVAL_MIN_S || v > SLEEP_INTERVAL_MAX_S) {
         ESP_LOGW(TAG, "config sleep_interval_s=%ld out of bounds [%d, %d]; ignoring",
                  (long)v, SLEEP_INTERVAL_MIN_S, SLEEP_INTERVAL_MAX_S);
@@ -209,15 +210,15 @@ int mqtt_run_loop(esp_reset_reason_t reset_reason) {
         if (strcmp(last, requested) == 0) {
             ESP_LOGI(TAG, "frame url unchanged; skipping download");
         } else {
-            int n = image_fetch(requested, framebuf(), EPD_FB_BYTES);
-            if (n == EPD_FB_BYTES) {
+            int n = image_fetch(requested);
+            if (n > 0) {
                 // Not painted here: main paints after wifi_stop() so the radio
                 // never idles through (or brown-outs) the 13-22 s EPD refresh.
                 s_frame_pending = true;
                 strlcpy(s_pending_url, requested, sizeof s_pending_url);
                 ESP_LOGI(TAG, "new frame buffered; painting after radio-off");
             } else {
-                ESP_LOGE(TAG, "frame size %d != %d; refusing to paint", n, EPD_FB_BYTES);
+                ESP_LOGE(TAG, "frame download or validation failed");
             }
         }
     } else {

@@ -12,9 +12,10 @@
 typedef enum {
     EPD_WAVE_5S     = 0,   // vendor fast LUT (~5 s); fastest, slightly softer colour
     EPD_WAVE_10S    = 1,   // vendor balanced LUT (~10 s)
-    EPD_WAVE_NATIVE = 2,   // panel built-in MTP (~13-22 s); slowest, fullest colour
+    EPD_WAVE_NATIVE = 2,   // panel built-in MTP (~13-22 s)
 } epd_waveform_t;
 
+esp_err_t epd_release_spi(void);           // switch to the photo driver after a splash
 esp_err_t epd_init(void);                 // SPI + GPIO, reset, run init sequence
 esp_err_t epd_display(const uint8_t *fb); // load 30,000 bytes + refresh, wait BUSY
 esp_err_t epd_sleep(void);                // panel deep sleep

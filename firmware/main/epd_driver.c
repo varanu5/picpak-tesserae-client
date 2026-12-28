@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 varanu5 <https://github.com/varanu5>
 #include "epd_driver.h"
+#include "epd_chroma.h"
 #include "log_capture.h"
 #include "epd_init_seq.h"
 #include "epd_lut_5s.h"
@@ -120,6 +121,15 @@ static esp_err_t epd_init_native(void) {
     return ESP_OK;
 }
 
+esp_err_t epd_release_spi(void) {
+    if (!s_spi_ready) return ESP_OK;
+    EPD_TRY(spi_bus_remove_device(s_spi));
+    s_spi_ready = false;
+    s_initialized = false;
+    s_spi = NULL;
+    return spi_bus_free(SPI2_HOST);
+}
+
 esp_err_t epd_init(void) {
     s_initialized = false;
     gpio_config_t out = { .mode = GPIO_MODE_OUTPUT,
@@ -187,6 +197,10 @@ esp_err_t epd_sleep(void) {
 
 esp_err_t epd_present(const uint8_t *fb) {
     if (!fb) return ESP_ERR_INVALID_ARG;
+    if (config_display().mode == DISPLAY_CHROMA) {
+        const chroma_frame_t indexed = {.panel = 'A', .bwry = fb};
+        return epd_present_chroma(&indexed);
+    }
     s_refresh_timed_out = false;
     esp_err_t err = epd_init();
     bool init_failed = err != ESP_OK;

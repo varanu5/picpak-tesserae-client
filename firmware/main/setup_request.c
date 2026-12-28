@@ -43,6 +43,7 @@ const char *setup_display_mode_parse(const char *body, const char *nonce, displa
     if (!strcmp(mode, "native")) *out = DISPLAY_NATIVE;
     else if (!strcmp(mode, "5s")) *out = DISPLAY_FAST_5S;
     else if (!strcmp(mode, "10s")) *out = DISPLAY_FAST_10S;
+    else if (!strcmp(mode, "chroma")) *out = DISPLAY_CHROMA;
     else return "Unknown display refresh mode.";
     return NULL;
 }
@@ -84,6 +85,8 @@ const char *setup_request_parse(const char *body, const char *nonce,
         if (error) return error;
         out->has_display_mode = true;
     }
+    if (out->cloud && (!out->has_display_mode || out->display_mode == DISPLAY_CHROMA))
+        return "Choose Native, 5 s or 10 s for Cloud. Chroma 16 support is in development.";
     if (provform_parse_field(body, "open", obsolete_open, sizeof obsolete_open) != PROVFORM_FIELD_MISSING)
         return "Open networks are not supported. Reload setup and use a password-protected network.";
     if (!out->pass[0] && !strcmp(out->ssid, old_ssid) && strlen(old_pass)<sizeof out->pass)

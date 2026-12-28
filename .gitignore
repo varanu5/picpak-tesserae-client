@@ -4,3 +4,5 @@ firmware/build/
 firmware/sdkconfig
 firmware/sdkconfig.old
 firmware/sdkconfig.picpak
+/firmware/release
+/firmware/tests

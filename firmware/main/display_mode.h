@@ -5,11 +5,12 @@
 
 typedef enum {
     DISPLAY_NATIVE = 2,
+    DISPLAY_CHROMA = 3,
     DISPLAY_FAST_5S = 0,
     DISPLAY_FAST_10S = 1,
 } display_mode_t;
 
 static inline bool display_mode_valid(display_mode_t mode) {
     return mode == DISPLAY_NATIVE || mode == DISPLAY_FAST_5S ||
-           mode == DISPLAY_FAST_10S;
+           mode == DISPLAY_FAST_10S || mode == DISPLAY_CHROMA;
 }

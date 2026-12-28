@@ -36,7 +36,7 @@ static esp_err_t paint(const uint8_t *start, const uint8_t *end, const char *lab
         return ESP_ERR_INVALID_SIZE;
     }
     config_clear_frame_ref();
-    ESP_LOGI(TAG, "painting %s splash (~13-22 s)...", label);
+    ESP_LOGI(TAG, "painting %s splash...", label);
     esp_err_t err = epd_present(start);
     if (err != ESP_OK)
         ESP_LOGW(TAG, "%s splash failed: %s", label, esp_err_to_name(err));

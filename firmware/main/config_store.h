@@ -3,6 +3,7 @@
 // Copyright (C) 2026 varanu5 <https://github.com/varanu5>
 #pragma once
 #include "esp_err.h"
+#include "display_mode.h"
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -50,7 +51,10 @@ void config_set_wifi(const char *ssid, const char *pass);   // blank pass keeps 
 void config_set_server_url(const char *url);
 void config_set_transport(uint8_t mode);                    // 0=MQTT, 1=Local REST, 2=Relay, 3=Cloud
 uint8_t config_get_transport(uint8_t fallback);
-void config_set_waveform(uint8_t mode);                     // 0=5s, 1=10s, 2=native MTP
+typedef struct { uint8_t mode; int32_t revision; } display_setting_t;
+display_setting_t config_display(void);
+esp_err_t config_apply_display(int32_t mode, int32_t revision);
+void config_set_waveform(uint8_t mode);
 uint8_t config_get_waveform(uint8_t fallback);
 // Checked BLE writes: acknowledge only after NVS has committed successfully.
 esp_err_t config_save_waveform(uint8_t mode);

@@ -5,6 +5,7 @@
 #include "relay_crypto.h"
 #include "relay_wire.h"
 #include "config_store.h"
+#include "panel_revision.h"
 #include "framebuf.h"
 #include "wifi_manager.h"
 #include "power.h"
@@ -134,11 +135,14 @@ static esp_err_t on_evt(esp_http_client_event_t *e) {
             if (status != 200) return ESP_OK;
             if (!rx->buf && !rx->overflow) {
                 int64_t len = esp_http_client_get_content_length(e->client);
-                if (len <= 0 || len > INT_MAX) rx->overflow = true;
+                if (len <= 0 || len > CHROMA_BYTES + RELAY_SEAL_OVERHEAD) rx->overflow = true;
                 else {
                     rx->cap = (size_t)len;
                     rx->buf = malloc(rx->cap);
-                    if (!rx->buf) rx->overflow = true;
+                    if (!rx->buf) {
+                        ESP_LOGW(TAG, "insufficient memory for %u sealed bytes", (unsigned)rx->cap);
+                        rx->overflow = true;
+                    }
                 }
             }
         }
@@ -277,12 +281,10 @@ static relay_pair_result_t pair_submit(const char *relay_url, const char *relay_
     if (!relay_b64url_encode(pub_b64, sizeof pub_b64, pub, sizeof pub))
         return RELAY_PAIR_ERROR;
 
-    // model/gamut self-report is deliberately omitted (NULL, NULL): PicPak's BWRY
-    // gamut is not a relay palette id, and the server already knows the device
-    // from its pairing slot. Home fills only what the slot left blank.
+    // Home uses the model when the pairing slot has no kind. PicPak supplies its own gamut.
     char body[512];
     if (!relay_build_pair_body(body, sizeof body, relay_code, pub_b64,
-                               EPD_W, EPD_H, NULL, NULL)) {
+                               EPD_W, EPD_H, DEVICE_KIND, NULL)) {
         ESP_LOGE(TAG, "could not build the pair request body");
         return RELAY_PAIR_ERROR;
     }
@@ -417,21 +419,18 @@ static bool relay_fetch_frame_into_framebuf(void) {
         config_set_relay_etag("");
         return false;
     }
-    if (plain_len != EPD_FB_BYTES) {
-        ESP_LOGE(TAG, "relay frame is %u bytes, panel expects %u; dropping",
-                 (unsigned)plain_len, (unsigned)EPD_FB_BYTES);
+    if (s_frame_pending &&
+        ((etag_out[0] && !strcmp(etag_out, s_pending_etag)) ||
+         (!etag_out[0] && framebuf_matches(plain, plain_len)))) {
+        free(blob);
+        return false;
+    }
+    if (!framebuf_take(blob, plain, plain_len)) {
+        ESP_LOGE(TAG, "invalid relay frame (%u bytes)", (unsigned)plain_len);
         free(blob);
         config_set_relay_etag("");
         return false;
     }
-    if (s_frame_pending &&
-        ((etag_out[0] && !strcmp(etag_out, s_pending_etag)) ||
-         (!etag_out[0] && !memcmp(framebuf(), plain, EPD_FB_BYTES)))) {
-        free(blob);
-        return false;
-    }
-    memcpy(framebuf(), plain, EPD_FB_BYTES);
-    free(blob);
     strlcpy(s_pending_etag, etag_out, sizeof s_pending_etag);
     s_frame_pending = true;
     ESP_LOGI(TAG, "relay frame %u bytes -> painting (etag %s)",
@@ -464,11 +463,12 @@ static void relay_post_status(const char *button, uint32_t button_event_id) {
     // relay, so REST's ?button= never reaches home. button_event_id is REQUIRED
     // here (the server's time-window dedup is unreliable over a polled relay).
     char body[512];
+    display_setting_t display = config_display();
     if (!relay_build_status_body(body, sizeof body, device, FW_VERSION,
                                  EPD_W, EPD_H, ip, rssi,
                                  mv, mv > 0 ? power_battery_pct(mv) : 0,
                                  (button && button[0]) ? button : NULL,
-                                 button_event_id)) {
+                                 button_event_id, panel_external_luts(), display.mode, display.revision)) {
         ESP_LOGE(TAG, "could not build the relay status body");
         return;
     }
@@ -525,11 +525,15 @@ static void relay_sync_config(void) {
     free(blob);
     if (!parsed) { ESP_LOGW(TAG, "relay config is not a JSON object; ignoring"); return; }
 
-    // This deep-sleep board adopts only sleep_interval_s (no button_wake_s /
-    // always_on). Absent (-1) means keep what we have.
+    if (panel_external_luts() && dc.picpak_mode >= 0 && dc.picpak_rev >= 0 &&
+        config_apply_display(dc.picpak_mode, dc.picpak_rev) != ESP_OK) {
+        ESP_LOGW(TAG, "relay display setting rejected");
+        return;
+    }
     if (dc.sleep_interval_s > 0)
         config_set_sleep_s((uint32_t)dc.sleep_interval_s);
-    config_set_relay_config_etag(etag_out);   // store last, always
+    // Refetch the display setting after a temporary read failure.
+    if (panel_revision() != PANEL_UNVERIFIED) config_set_relay_config_etag(etag_out);
     ESP_LOGI(TAG, "relay config applied (etag %s): sleep=%lds",
              etag_out[0] ? etag_out : "(none)", (long)dc.sleep_interval_s);
 }
