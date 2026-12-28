@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.22-ble16.1 (experimental)
+
+- Add optional Chroma 16 PPC1 photos to authenticated manual Bluetooth
+  transfers. Keep the four-colour protocol for existing apps and require
+  the same verified panel and selected display mode as server photos.
+
 ## 0.9.22
 
 - Require a verified panel ID of `060101` for 5 s, 10 s and Chroma 16 across

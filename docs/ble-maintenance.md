@@ -50,15 +50,14 @@ An expired session clears its QR from the screen before normal operation resumes
 
 ## Refresh speed
 
-Tesserae Companion for iOS offers **5 s**, **10 s** and **Native** (default).
-It hides the **Refresh Speed** picker when Chroma 16 is active.
-From firmware 0.9.22, the PicPak only accepts Native unless it verifies
-panel ID `060101`, even if the app still shows faster choices.
-
-Companion uses Floyd–Steinberg dithering to prepare four-colour Bluetooth
-photos in every display mode. Even with the Chroma 16 waveform, the PicPak
-displays only those four colours. Tesserae uses Perceptual DBS dithering
-on the server to prepare photos with all 16 shades.
+Tesserae Companion offers **5 s**, **10 s** and **Native** (default).
+The PicPak only accepts Native until it verifies panel ID `060101`.
+On a verified panel this build adds `ppc1_bytes: 60012` to authenticated
+diagnostics. In **Manual (Bluetooth)** an updated Companion can then offer
+**Chroma 16 (~30 s)** under **Display Mode** using the existing
+`set_refresh_speed` command. The setting also affects built-in screens and
+persists across mode changes. [Photo transfer](ble-photo.md) negotiates
+the wire format separately on each connection.
 
 ## Screen mode
 

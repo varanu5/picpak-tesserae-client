@@ -26,9 +26,12 @@ is required to send a local photo.
   **Send** to connect and open the photo editor. This is an in-app sheet, not a
   global iOS proximity prompt. A sleeping display cannot be remotely
   awakened over BLE.
-- Select/crop/Auto Frame a photo, then Send. The phone handles resizing, nominal
-  BWRY quantization, Floyd–Steinberg dithering and packing without a server.
-  Custom server calibration profiles are not imported in v1.
+- For experimental Chroma 16, select **Display Mode → Chroma 16 (~30 s)**
+  before closing Maintenance. This requires a verified `060101` panel and
+  updated Companion. Start with Profile A in the photo editor.
+- Select/crop/Auto Frame a photo, then Send. The phone resizes and packs
+  the image locally using Floyd–Steinberg for four colours or perceptual
+  DBS for [Chroma 16](chroma.md). No server calibration is imported.
 - Transfer completion verifies SHA-256. The radio is shut down before the existing
   panel driver refreshes, to avoid overlapping radio/display current peaks.
   `photo_received` acknowledges verified reception, **not physical refresh success**.
@@ -112,7 +115,7 @@ using reliable writes. Do not base64-encode an entire image into a control messa
    barrier below. The pixel format, 192-byte maximum, service ID and SHA-256 are
    unchanged, so existing PicPak senders continue working.
    It also returns optional `battery_mv`, `battery_pct`, `low_battery`, `refresh_speed`
-   (`5s`/`10s`/`native`) and `screen_mode` (`wifi`/`bluetooth`). Battery voltage
+   (`5s`/`10s`/`native`/`chroma`) and `screen_mode` (`wifi`/`bluetooth`). Battery voltage
    is the cached reading taken on this wake before radio/display load, not a
    live charging indicator. `battery_pct` uses the same discharge curve as
    Wi-Fi heartbeats (3900 mV is 65%). `low_battery` means a valid reading below the
@@ -121,9 +124,14 @@ using reliable writes. Do not base64-encode an entire image into a control messa
    fields. Status is sent over the authenticated connection, without Wi-Fi or
    additional advertising. Older apps ignore these fields; newer apps omit
    unavailable values when connected to older photo firmware. Firmware/model
-   remain available in the existing info characteristic.
-2. `photo_begin` supplies nonzero UInt32 `id`, `bytes`=30000, that exact `format`,
-   and a lowercase 64-character `sha256`. It starts/restarts the bounded buffer
+   remain available in the existing info characteristic. In Manual mode with
+   verified Chroma 16 active, `ppc1_bytes: 60012` offers an additional format
+   for this authenticated connection. Stock 0.9.22 omits this offer.
+2. `photo_begin` supplies nonzero UInt32 `id`, a lowercase 64-character `sha256`
+   and either the original 30000-byte format or, after the offer,
+   `format: picpak-ppc1` with `bytes: 60012`. The receiver reserves a second
+   30,000-byte half for PPC1 before acknowledging. Both formats are uncompressed.
+   The command starts/restarts the bounded buffer
    and returns `photo_ack` with matching `id` and `offset`=0.
 3. Binary messages contain `[id:4 big endian][offset:4 big endian][pixels:1..192]`.
    `photo_ack` returns the cumulative next expected byte offset. Without
@@ -132,12 +140,14 @@ using reliable writes. Do not base64-encode an entire image into a control messa
    exactly match already received data. A valid future offset is discarded and
    ACKs the unchanged current offset; overflow, conflicting duplicates and wrong
    IDs/generations are rejected. All retries use fresh encrypted frames.
-4. `photo_end` supplies the same `id`. All 30000 bytes and the SHA-256 must match.
+4. `photo_end` supplies the same `id`. The declared size and SHA-256 must match.
+   PPC1 also requires the [header, shade mapping and CRC32](chroma.md#how-tesserae-sends-an-image).
+   SHA-256 and offsets include the complete 12-byte header.
    `photo_received` with that ID precedes radio shutdown and panel refresh.
 5. `photo_cancel` -> `photo_cancelled`, then shutdown. Closing/disconnecting also
    cancels an unfinished upload. A new connection always starts a new upload.
 
-Pixels are row-major **bottom row first**; four pixels per byte, most significant
+Four-colour pixels are row-major **bottom row first**; four pixels per byte, most significant
 bits first. Palette indices: 0 black, 1 white, 2 yellow, 3 red. Therefore B/W/Y/R
 packs to `0x1b`. This matches the existing PicPak driver and Tesserae renderer.
 
@@ -187,8 +197,9 @@ smoke test rather than a quantified throughput or battery result.
 
 ## Validation boundary
 
-Run `tools/test_host.sh` for the C receiver, cross-platform BLE crypto vector,
-NVS mode/key persistence and revocation, and existing maintenance regressions.
+Run `tools/test_ble_photo.sh` with `IDF_PATH` set, a host compiler and zlib.
+Optionally pass Swift-generated `.ppc1` files to test both 192- and 57-byte chunks.
+The harness uses the IDF's mbedTLS sources and substitutes zlib for the ROM CRC.
 Release applications must fit one 4 MiB slot. See the
 [installation instructions](../README.md#step-2-flash-the-release-build) for the complete release package.
 Companion has `BLEPhotoTests` (packing/orientation/crop/ACK/keychain) and PicPak

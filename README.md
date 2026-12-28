@@ -81,7 +81,8 @@ The frame syncs your choice when it checks in.
 The three experimental modes require a verified panel ID of `060101`.
 Refresh times vary with the panel and temperature.
 
-**Trying Chroma 16?** Use a compatible self-hosted server over Local REST, Relay or MQTT.
+**Trying Chroma 16?** Use a compatible self-hosted server over Local REST, Relay or MQTT,
+or this experimental build with a [PPC1-capable Bluetooth sender](docs/ble-photo.md#operation).
 Start with **Profile A** under **Colour calibration**. Save and send a photo.
 Compare the same photo with **Profile B** and **Profile C**, keeping the adjustments
 unchanged. Pick the one that looks best on your frame. [More about Chroma 16](docs/chroma.md)
@@ -123,8 +124,8 @@ button with the app open. Choose **Automatic (Wi-Fi)** in maintenance to resume 
 <summary><strong>Do I need to run my own server?</strong></summary>
 
 You can use Tesserae Cloud for automatic updates or send photos directly from
-Tesserae Companion over Bluetooth. For Chroma 16 photos, use a compatible
-[self-hosted Tesserae server](https://github.com/dmellok/tesserae).
+Tesserae Companion over Bluetooth. Chroma 16 works with the experimental Bluetooth
+extension or a compatible [self-hosted Tesserae server](https://github.com/dmellok/tesserae).
 
 </details>
 
@@ -196,9 +197,9 @@ saved mode to Native. [Panel compatibility](docs/chroma.md#panel-compatibility)
 <details>
 <summary><strong>Can I send 16-shade photos over Bluetooth or Tesserae Cloud?</strong></summary>
 
-Firmware 0.9.22 supports four-colour photos over Bluetooth and the Cloud connection.
-For 16 shades, use a compatible self-hosted Tesserae server with Local REST, Relay or MQTT.
-Bluetooth maintenance still works when Chroma 16 is active.
+Stock 0.9.22 supports four colours over Bluetooth. This experimental build adds
+16 shades over Bluetooth with an updated Companion and a verified `060101` panel.
+The Cloud connection still uses four colours.
 
 </details>
 
