@@ -35,9 +35,11 @@ The device reports its choice on check-in. Each change increments the revision. 
 wins, with the server deciding ties. A relay or MQTT update may need another
 wake. A queued 16-colour frame is skipped in four-colour mode.
 
-Bluetooth uploads and built-in screens keep their 2-bit format. In Chroma mode
-the firmware maps these pixels directly to the four shared shades on each pass.
-There is no extra dithering. The setup network starts after the screen refresh.
+In Manual mode a compatible Companion can [send a PPC1 photo over Bluetooth](ble-photo.md#operation).
+Select Chroma 16 in Maintenance and choose the calibration profile on the phone.
+Older Bluetooth senders and built-in screens keep their 2-bit format. In Chroma mode
+the firmware maps those pixels directly to four shared shades on each pass.
+The setup network starts after the screen refresh.
 
 ## How Tesserae sends an image
 

@@ -2,6 +2,7 @@
 // Copyright (C) 2026 varanu5 <https://github.com/varanu5>
 #include "framebuf.h"
 #include "esp_rom_crc.h"
+#include "mbedtls/platform_util.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -18,6 +19,17 @@ void framebuf_release(void) {
     photo = (chroma_frame_t){0};
 }
 
+void framebuf_clear(void) {
+    mbedtls_platform_zeroize(first, sizeof first);
+    if (second) mbedtls_platform_zeroize(second, EPD_FB_BYTES);
+    framebuf_release();
+}
+
+bool framebuf_reserve_photo(void) {
+    if (!second) second = malloc(EPD_FB_BYTES);
+    return second != NULL;
+}
+
 bool framebuf_write(size_t offset, const void *data, size_t count) {
     if (offset > CHROMA_BYTES || count > CHROMA_BYTES - offset) return false;
     const uint8_t *src = data;
@@ -30,11 +42,25 @@ bool framebuf_write(size_t offset, const void *data, size_t count) {
         count -= n;
     }
     if (count) {
-        if (!second) second = malloc(EPD_FB_BYTES);
-        if (!second) return false;
+        if (!framebuf_reserve_photo()) return false;
         memcpy(second + (offset - sizeof first), src, count);
     }
     return true;
+}
+
+// A retransmission can straddle the split at byte 30,012.
+bool framebuf_matches_range(size_t offset, const void *data, size_t count) {
+    if (offset > CHROMA_BYTES || count > CHROMA_BYTES - offset) return false;
+    const uint8_t *src = data;
+    if (offset < sizeof first) {
+        size_t n = sizeof first - offset;
+        if (n > count) n = count;
+        if (memcmp(first + offset, src, n)) return false;
+        offset += n;
+        src += n;
+        count -= n;
+    }
+    return !count || (second && !memcmp(second + (offset - sizeof first), src, count));
 }
 
 static bool valid(const uint8_t *head, const uint8_t *tail, size_t length) {
@@ -60,10 +86,8 @@ bool framebuf_finish(size_t length) {
 }
 
 bool framebuf_matches(const uint8_t *data, size_t length) {
-    if (photo.panel)
-        return length == CHROMA_BYTES && !memcmp(data, first, sizeof first) &&
-               !memcmp(data + sizeof first, second, EPD_FB_BYTES);
-    return length == EPD_FB_BYTES && !memcmp(data, first, EPD_FB_BYTES);
+    return length == (photo.panel ? CHROMA_BYTES : EPD_FB_BYTES) &&
+           framebuf_matches_range(0, data, length);
 }
 
 bool framebuf_take(uint8_t *allocation, const uint8_t *data, size_t length) {

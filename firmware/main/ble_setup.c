@@ -18,6 +18,7 @@
 #include "wifi_manager.h"
 #include "framebuf.h"
 #include "epd_driver.h"
+#include "epd_chroma.h"
 #include "maintenance_screen.h"
 #include "maintenance_settings.h"
 #include "maintenance_button.h"
@@ -25,7 +26,6 @@
 #include "relay_crypto.h"
 #include "ble_wifi.h"
 #include "ble_photo.h"
-#include "mbedtls/sha256.h"
 #include <math.h>
 
 #include "cJSON.h"
@@ -82,6 +82,7 @@ static const ble_uuid128_t s_photo_uuid = TESSERAE_UUID(0x06);
 static const ble_uuid128_t s_photo_service_uuid = TESSERAE_UUID(0x07);
 static bool s_photo_session;
 static ble_photo_t s_photo;
+static uint32_t s_ppc1_generation;
 static _Atomic int64_t s_photo_activity;
 
 typedef enum { AUTH_QR = 1, AUTH_PASSKEY = 2 } auth_mode_t;
@@ -400,6 +401,7 @@ static void send_diagnostics(auth_mode_t auth)
     cJSON_AddBoolToObject(root, "server_configured", has_server);
     cJSON_AddStringToObject(root, "refresh_speed",
         refresh_speed_name(config_get_waveform(DEFAULT_WAVEFORM)));
+    if (panel_external_luts()) cJSON_AddNumberToObject(root, "ppc1_bytes", CHROMA_BYTES);
     cJSON_AddStringToObject(root, "screen_mode", config_screen_is_bluetooth() ? "bluetooth" : "wifi");
     cJSON_AddNumberToObject(root, "rssi", ble_wifi_rssi());
     if (has_wifi) cJSON_AddStringToObject(root, "ssid", ssid);
@@ -744,6 +746,10 @@ static bool parse_digest(const char *hex, uint8_t digest[32]) {
     }
     return true;
 }
+static bool photo_allows_ppc1(void) {
+    return config_screen_is_bluetooth() && config_display().mode == DISPLAY_CHROMA;
+}
+
 static void photo_command(auth_mode_t auth, const char *op, const cJSON *root) {
     if (auth != AUTH_QR) { send_simple(auth, "error", "Photo authorization required"); return; }
     atomic_store(&s_photo_activity, esp_timer_get_time());
@@ -759,25 +765,39 @@ static void photo_command(auth_mode_t auth, const char *op, const cJSON *root) {
                      mv, power_battery_pct(mv), mv < LOWBATT_ARM_MV ? "true" : "false");
         else
             snprintf(battery, sizeof battery, "\"battery_mv\":null,\"battery_pct\":null,\"low_battery\":null");
-        char reply[320];
+        // Keep the legacy format and size as the default for older senders.
+        const bool manual = config_screen_is_bluetooth();
+        const uint8_t speed = config_get_waveform(DEFAULT_WAVEFORM);
+        char extra[32] = {0};
+        s_ppc1_generation = 0;
+        if (manual && speed == DISPLAY_CHROMA) {
+            s_ppc1_generation = s_command_generation;
+            snprintf(extra, sizeof extra, ",\"ppc1_bytes\":%u", (unsigned)CHROMA_BYTES);
+        }
+        char reply[384];
         snprintf(reply, sizeof reply,
                  "{\"event\":\"photo_info\",\"version\":1,\"width\":400,"
                  "\"height\":300,\"bytes\":30000,\"chunk_bytes\":192,"
                  "\"max_window\":%u,\"write_without_response\":true,"
-                 "\"format\":\"picpak-bwry2-bottom-up\",%s,"
-                 "\"refresh_speed\":\"%s\",\"screen_mode\":\"%s\"}",
+                 "\"format\":\"" BLE_PHOTO_FORMAT "\",%s,"
+                 "\"refresh_speed\":\"%s\",\"screen_mode\":\"%s\"%s}",
                  (unsigned)PHOTO_WINDOW_PACKETS, battery,
-                 refresh_speed_name(config_get_waveform(DEFAULT_WAVEFORM)),
-                 config_screen_is_bluetooth() ? "bluetooth" : "wifi");
+                 refresh_speed_name(speed), manual ? "bluetooth" : "wifi", extra);
         send_event(auth, reply);
     } else if (!strcmp(op, "photo_begin")) {
         uint32_t id, length; char hex[65], format[32]; uint8_t digest[32];
         if (!json_u32(root, "id", &id) || !json_u32(root, "bytes", &length) ||
             !copy_json_string(root, "sha256", hex, sizeof hex, true) || !parse_digest(hex, digest) ||
             !copy_json_string(root, "format", format, sizeof format, true) ||
-            strcmp(format, "picpak-bwry2-bottom-up") ||
-            !ble_photo_begin(&s_photo, id, length, digest, s_command_generation)) {
+            cJSON_HasObjectItem(root, "encoding") || cJSON_HasObjectItem(root, "wire_bytes") ||
+            !ble_photo_begin(&s_photo, id, format, length,
+                             s_ppc1_generation == s_command_generation && photo_allows_ppc1(),
+                             digest, s_command_generation)) {
             send_simple(auth, "error", "Unsupported photo format or size"); return;
+        }
+        if (length == CHROMA_BYTES && !framebuf_reserve_photo()) {
+            s_photo.active = false;
+            send_simple(auth, "error", "Not enough memory for Chroma 16"); return;
         }
         photo_ack(auth);
     } else if (!strcmp(op, "photo_status")) {
@@ -794,10 +814,8 @@ static void photo_command(auth_mode_t auth, const char *op, const cJSON *root) {
                  s_photo.id, request, s_photo.offset);
         send_event(auth, reply);
     } else if (!strcmp(op, "photo_end")) {
-        uint32_t id; uint8_t digest[32];
-        if (!json_u32(root, "id", &id) || !ble_photo_complete(&s_photo, id, s_command_generation) ||
-            mbedtls_sha256(framebuf(), BLE_PHOTO_BYTES, digest, 0) != 0 ||
-            memcmp(digest, s_photo.digest, 32) != 0) {
+        uint32_t id;
+        if (!json_u32(root, "id", &id) || !ble_photo_complete(&s_photo, id, s_command_generation)) {
             send_simple(auth, "error", "Incomplete photo or checksum mismatch"); return;
         }
         if (command_cancelled()) return;
@@ -815,7 +833,7 @@ static void photo_data(const command_t *command) {
     if (!s_photo_session || command->auth != AUTH_QR) {
         send_simple(command->auth, "error", "Photo session required"); return;
     }
-    if (!ble_photo_write(&s_photo, framebuf(), (const uint8_t *)command->json,
+    if (!ble_photo_write(&s_photo, (const uint8_t *)command->json,
                          command->len, s_command_generation) &&
         !ble_photo_is_gap(&s_photo, (const uint8_t *)command->json,
                           command->len, s_command_generation)) {
@@ -827,7 +845,7 @@ static void photo_data(const command_t *command) {
 
 static void process_command(const command_t *command)
 {
-    if (command_cancelled()) return;
+    if (command_cancelled() || s_result == BLE_SETUP_RESULT_PHOTO_RECEIVED) return;
     if (command->binary) { photo_data(command); return; }
     cJSON *root = cJSON_ParseWithLength(command->json, command->len);
     if (!root) { send_simple(command->auth, "error", "Invalid command JSON"); return; }
@@ -1294,6 +1312,7 @@ static void scrub_session(void)
 static ble_setup_result_t run_session(uint32_t timeout_s, bool photo)
 {
     s_photo_session = photo;
+    s_ppc1_generation = 0;
     atomic_store(&s_exit_on_disconnect, false);
     memset(&s_photo, 0, sizeof s_photo);
     atomic_store(&s_photo_activity, 0);
@@ -1386,11 +1405,17 @@ cleanup:
     if (photo && s_result == BLE_SETUP_RESULT_PHOTO_RECEIVED) {
         // Radio off before the high-current refresh. The receipt explicitly
         // confirms verified reception, not successful physical refresh.
-        config_clear_frame_ref();
-        if (epd_present(framebuf()) != ESP_OK) s_result = BLE_SETUP_RESULT_ERROR;
-        else config_set_lowbatt_screen(false);
+        const chroma_frame_t *chroma = framebuf_photo();
+        if (s_photo.length == CHROMA_BYTES && (!chroma || !photo_allows_ppc1())) {
+            s_result = BLE_SETUP_RESULT_ERROR;
+        } else {
+            config_clear_frame_ref();
+            esp_err_t err = chroma ? epd_present_chroma(chroma) : epd_present(framebuf());
+            if (err != ESP_OK) s_result = BLE_SETUP_RESULT_ERROR;
+            else config_set_lowbatt_screen(false);
+        }
     }
-    if (photo) memset(framebuf(), 0, BLE_PHOTO_BYTES);
+    if (photo) framebuf_clear();
     memset(&s_photo, 0, sizeof s_photo);
     ble_setup_reassembly_reset(&s_photo_reassembly);
     return s_result;
