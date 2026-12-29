@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.9.22-ble16.1 (experimental)
+## 0.9.23
 
 - Add optional Chroma 16 PPC1 photos to authenticated manual Bluetooth
   transfers. Keep the four-colour protocol for existing apps and require

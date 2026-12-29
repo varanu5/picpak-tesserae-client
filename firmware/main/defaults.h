@@ -29,7 +29,7 @@
 #endif
 
 #ifndef FW_VERSION
-#define FW_VERSION          "0.9.22-ble16.1"
+#define FW_VERSION          "0.9.23"
 #endif
 #define DEVICE_KIND         "picpak_client"
 
